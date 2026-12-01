@@ -1,16 +1,30 @@
 blueprint:
   name: Night time AC
   description: >-
-    Keeps one room at or below a temperature limit during set hours, and its air
-    conditioner off (and quiet) the rest of the time. If the room goes over the
-    limit, the unit cools it back down, then switches off with its earlier setting.
-    A unit someone else turned on is never touched, and a person changing a unit it
-    started gets it back for the rest of the night. Create one automation per room.
+    Keeps one room at or below a temperature limit during the hours you choose, and
+    keeps that room's air conditioner switched off, and therefore quiet, the rest of
+    the time.
 
-    Needs, per room: an on/off switch (input_boolean), an "owned" flag
-    (input_boolean) and a state store (input_text with maximum length 255). Shared
-    by all rooms: a master switch (input_boolean), the limit (input_number) and
-    the start and end times (input_datetime, time only). See the README.
+
+    During your hours, if the room has been over the limit for a few minutes with its
+    windows closed, the automation turns the air conditioner on in cool mode. When the
+    room is back at the limit, or the unit has stopped cooling, or the hours end, the
+    automation switches the unit off again and puts back the temperature setting it
+    had before.
+
+
+    It only ever takes over a unit that is off. A unit that someone else switched on
+    is never touched, and if a person changes a unit that this automation started,
+    the automation hands it back and leaves it alone until the next night. It never
+    heats.
+
+
+    Create one automation per room. Each room needs three helpers of its own: an
+    on/off switch (an input_boolean), an "owned" flag (another input_boolean) and a
+    state store (an input_text whose maximum length is 255). All rooms share four
+    more helpers: a master switch (an input_boolean), the temperature limit (an
+    input_number), and the start and end times (two input_datetime helpers that hold
+    a time only). The README explains how to create each of them.
   domain: automation
   author: david00769
   source_url: https://github.com/david00769/ha-night-time-ac/blob/main/blueprints/automation/david00769/night_time_ac.yaml
@@ -22,6 +36,9 @@ blueprint:
       input:
         climate:
           name: Air conditioner
+          description: >-
+            The climate entity for this room's air conditioner. It must offer the cool
+            mode, because a unit without it is never started.
           selector:
             entity:
               filter:
@@ -29,11 +46,12 @@ blueprint:
         room_temperature:
           name: Room temperature sensor
           description: >-
-            A temperature sensor in the room (only sensors with the temperature
-            device class are listed). The air conditioner's own reading is not used
-            for this: an idle unit measures the air inside itself, which can be
-            degrees away from the room. Leave empty only if you turn on probing
-            (Tuning); otherwise the room never starts.
+            A temperature sensor placed in the room itself. Only sensors with the
+            temperature device class are listed. The air conditioner's own reading is
+            deliberately not used to decide when to start, because an idle unit
+            measures the air inside itself, which can be several degrees away from the
+            room. Leave this empty only if you turn on probing in the Tuning section,
+            because without a room reading and without probing the room never starts.
           default: ""
           selector:
             entity:
@@ -43,8 +61,11 @@ blueprint:
         windows:
           name: Windows and doors
           description: >-
-            Contacts that are on when open. The room starts only when all have been
-            closed for a while, and a running unit stops when one stays open.
+            Contact sensors for the windows and doors of this room. Each must be "on"
+            while it is open. The room is only started once every one of them has been
+            closed for the number of minutes set in the Tuning section, and a running
+            unit is switched off when one of them stays open for the number of minutes
+            set there. Leave this empty if the room has no contact sensors.
           default: []
           selector:
             entity:
@@ -56,7 +77,10 @@ blueprint:
       input:
         room_switch:
           name: This room's switch
-          description: An input_boolean that turns this room on or off.
+          description: >-
+            An input_boolean that turns the automation on or off for this room only.
+            When it is off, the automation switches off any unit it started and does
+            nothing else.
           selector:
             entity:
               filter:
@@ -64,9 +88,11 @@ blueprint:
         owned:
           name: This room's owned flag
           description: >-
-            An input_boolean only this automation uses. On while it is running the
-            unit, so a lost state store still turns the unit off rather than
-            leaving it on all night.
+            An input_boolean that only this automation should use, and that you should
+            not change by hand. It is on while the automation is running the unit. It
+            is kept apart from the state store so that, if the state store is ever
+            wiped, a unit the automation started is still switched off instead of being
+            left cooling all night.
           selector:
             entity:
               filter:
@@ -74,38 +100,54 @@ blueprint:
         state:
           name: This room's state store
           description: >-
-            An input_text only this automation uses. Its maximum length must be 255
-            (the default of 100 is too short). If the automation never does anything,
-            open its trace: a failed first condition means a helper is missing, not yet
-            loaded, or this length is too short.
+            An input_text that only this automation should use. It holds what the
+            automation needs to remember, such as the temperature setting to put back.
+            Its maximum length must be 255, because the default of 100 is too short to
+            hold that record. If the automation never does anything, open its trace: a
+            failed first condition means that a helper is missing, has not loaded yet,
+            or that this maximum length is too short.
           selector:
             entity:
               filter:
                 domain: input_text
         master_switch:
           name: Master switch
-          description: Shared by every room.
+          description: >-
+            An input_boolean shared by every room. When it is off, no room starts a
+            unit, and units that were started are switched off.
           selector:
             entity:
               filter:
                 domain: input_boolean
         limit:
           name: Temperature limit
-          description: An input_number, in Home Assistant's temperature unit. Shared by every room.
+          description: >-
+            An input_number holding the highest temperature you want the room to
+            reach, in the temperature unit that Home Assistant is set to use. It is
+            shared by every room. A unit is started when the room is at least the
+            margin above this value, and it is asked to cool to this value rounded down
+            to the unit's own step.
           selector:
             entity:
               filter:
                 domain: input_number
         start_time:
           name: Start time
-          description: An input_datetime with time only. Shared by every room.
+          description: >-
+            An input_datetime that holds a time only, with no date. It is the time of
+            day at which the automation begins to act. It is shared by every room.
           selector:
             entity:
               filter:
                 domain: input_datetime
         end_time:
           name: End time
-          description: An input_datetime with time only. Equal start and end mean no hours at all.
+          description: >-
+            An input_datetime that holds a time only, with no date. It is the time of
+            day at which the automation stops acting and switches off any unit it
+            started. If this is earlier than the start time, the hours run past
+            midnight. If the two are equal, there are no hours at all and nothing runs.
+            It is shared by every room.
           selector:
             entity:
               filter:
@@ -117,8 +159,10 @@ blueprint:
         margin:
           name: Margin above the limit before starting
           description: >-
-            In the limit's unit. Keeps it from starting and stopping around the limit,
-            so not below 0.2. On Fahrenheit, 1 is a good value.
+            How far above the limit the room must be before the unit is started, in
+            the same unit as the limit. The margin keeps the automation from starting
+            and stopping again and again around the limit, so it cannot be set below
+            0.2. If Home Assistant uses Fahrenheit, 1 is a good value.
           default: 0.5
           selector:
             number:
@@ -128,6 +172,9 @@ blueprint:
               unit_of_measurement: "°"
         hold_minutes:
           name: Minutes over the limit before starting
+          description: >-
+            How long the room must stay above the limit plus the margin before the
+            unit is started. This stops a brief warm spell from starting the unit.
           default: 5
           selector:
             number:
@@ -136,6 +183,9 @@ blueprint:
               unit_of_measurement: min
         cooldown_minutes:
           name: Minutes off before starting again
+          description: >-
+            How long to wait after the automation has switched the unit off before it
+            may start the unit again. This stops the unit from cycling on and off.
           default: 15
           selector:
             number:
@@ -145,11 +195,14 @@ blueprint:
         idle_stop_minutes:
           name: Minutes idle before switching a running unit off
           description: >-
-            Many units keep their fan running once they reach the setpoint. When a
-            unit this automation started has stopped cooling (it reports idle or fan,
-            or its own reading is at or below its setpoint) for this long, it is
-            switched off, so the room is quiet. If the room warms
-            again it starts again. 0 keeps it running until the room or the night ends.
+            Many units keep their fan running after they reach their setpoint, which
+            is the noise this blueprint exists to avoid. When a unit that this
+            automation started has stopped cooling for this many minutes, it is
+            switched off so the room is quiet. A unit counts as having stopped cooling
+            when it reports an action of idle or fan, or when its own temperature
+            reading is at or below its setpoint. If the room warms up again, the unit
+            is started again. Set this to 0 to keep the unit running until the room
+            reaches the limit or the hours end.
           default: 10
           selector:
             number:
@@ -159,11 +212,13 @@ blueprint:
         probe_every_minutes:
           name: Probe a room with no reading every (minutes)
           description: >-
-            For a room without a working room sensor: run the unit's fan for a few
-            minutes and read its own sensor, which follows the room once air moves. If
-            the room is over the limit it starts cooling; otherwise the fan goes back as
-            it was and the unit off. 0 turns probing off. Each probe is a few minutes of
-            fan noise.
+            For a room that has no working room temperature sensor. To probe the room,
+            the automation runs the unit's fan for a few minutes, because once air is
+            moving the unit's own sensor follows the room. It then reads that sensor.
+            If the room is over the limit, the unit starts cooling. Otherwise the fan
+            is put back as it was and the unit is switched off. This value is the
+            shortest time between two probes. Set it to 0 to turn probing off. Each
+            probe is a few minutes of fan noise.
           default: 0
           selector:
             number:
@@ -172,7 +227,10 @@ blueprint:
               unit_of_measurement: min
         probe_minutes:
           name: Probe length (minutes)
-          description: How long the fan runs before the reading is trusted. A ducted unit on low fan needed about 2.5.
+          description: >-
+            How many minutes the fan runs during a probe before the unit's reading is
+            trusted. A ducted unit on low fan needed about two and a half minutes
+            before its reading matched the room.
           default: 3
           selector:
             number:
@@ -181,12 +239,19 @@ blueprint:
               unit_of_measurement: min
         probe_fan:
           name: Probe fan speed
-          description: The quietest speed the unit offers. Left as it is if the unit does not offer it.
+          description: >-
+            The fan speed to use during a probe, normally the quietest speed the unit
+            offers. It must match the name the unit reports, for example low. If the
+            unit does not offer this speed, the fan is left as it is.
           default: low
           selector:
             text:
         window_open_minutes:
           name: Minutes a window stays open before a running unit stops
+          description: >-
+            How long a window or door must stay open before a unit that this
+            automation started is switched off. Set it to 0 to switch off as soon as
+            one is seen open.
           default: 2
           selector:
             number:
@@ -195,6 +260,9 @@ blueprint:
               unit_of_measurement: min
         window_closed_minutes:
           name: Minutes every window must be closed before starting
+          description: >-
+            How long every window and door must have been closed before the unit may
+            be started. A contact sensor that is unavailable counts as not closed.
           default: 5
           selector:
             number:
@@ -204,8 +272,9 @@ blueprint:
         check_second:
           name: Second of each minute to check
           description: >-
-            Give rooms on one outdoor unit different seconds (for example 0, 20 and
-            40) so they do not start together.
+            The automation checks the room once a minute, at this second. Give rooms
+            that share one outdoor unit different seconds, for example 0, 20 and 40
+            for three rooms, so that they do not all start at the same moment.
           default: 0
           selector:
             number:
@@ -215,16 +284,20 @@ blueprint:
         skip_while:
           name: Leave alone while
           description: >-
-            Entities that must all be off for this room to start, such as another
-            automation's flag for the same unit. Anything else, including
-            unavailable, blocks a start. A running unit is not stopped by them.
+            Entities that must all be off before this room may be started, for
+            example the flag that another automation uses to say it is running the
+            same unit. Any other state, including unavailable or unknown, blocks a
+            start. These entities never stop a unit that is already running.
           default: []
           selector:
             entity:
               multiple: true
         last_action:
           name: Last action text (optional)
-          description: An input_text that receives a short note of each start and stop.
+          description: >-
+            An optional input_text that receives a short note each time the
+            automation starts or stops a unit, which is useful for a dashboard.
+            Leave it empty if you do not want this.
           default: ""
           selector:
             entity:
@@ -232,6 +305,10 @@ blueprint:
                 domain: input_text
         battery_level:
           name: Battery level sensor (optional, for the log)
+          description: >-
+            An optional sensor, for example a home battery's charge level. Its value
+            is only added to the log message and the last action text. It does not
+            influence any decision.
           default: ""
           selector:
             entity:
@@ -239,6 +316,10 @@ blueprint:
                 domain: sensor
         grid_power:
           name: Grid power sensor (optional, for the log)
+          description: >-
+            An optional sensor for the power drawn from the grid, in watts. Its value
+            is only added to the log message and the last action text. It does not
+            influence any decision.
           default: ""
           selector:
             entity:
@@ -287,8 +368,11 @@ triggers:
       - !input limit
 
 conditions:
-  # Until every helper has loaded, "off" cannot be told from "not loaded yet", and a
-  # restart must not put back a unit that is meant to be cooling.
+  # Do nothing until every helper has finished loading. Before that, a helper that is
+  # really off cannot be told apart from one that has not loaded yet, and after a
+  # Home Assistant restart the automation must not switch off a unit that is meant to
+  # be cooling. The state store must also allow 255 characters, or the saved record
+  # would be cut off.
   - condition: template
     value_template: >-
       {{ states(master_switch) in ['on', 'off'] and states(owned_flag) in ['on', 'off'] and
@@ -301,10 +385,12 @@ actions:
   - variables:
       limit: "{{ states(limit_entity) | float }}"
       master_on: "{{ is_state(master_switch, 'on') }}"
-      # What is sent: the limit rounded to the unit's own step and kept in its range, so the
-      # unit reports back what it was sent and nothing is resent all night.
-      # Rounded down, so the unit is never asked to stop short of the limit. A unit that
-      # reports no step is taken as 0.5 degree, or whole degrees in Fahrenheit.
+      # The temperature that is actually sent to the unit: the limit rounded to the unit's
+      # own step and kept within the unit's allowed range. Rounding like this means the
+      # unit reports back exactly what it was sent, so nothing has to be sent again all
+      # night. It is rounded down, so the unit is never asked to stop short of the limit.
+      # A unit that reports no step is assumed to use half a degree, or whole degrees
+      # when the limit is in Fahrenheit.
       step: >-
         {%- set st = state_attr(climate_entity, 'target_temp_step') | float(0) -%}
         {{ st if st > 0 else (1.0 if state_attr(limit_entity, 'unit_of_measurement') in ['°F', 'F'] else 0.5) }}
@@ -325,12 +411,12 @@ actions:
         {%- set room = states(room_sensor) | float(none) if room_sensor else none -%}
         {%- set selected = is_state(room_switch, 'on') -%}
         {%- set allowed = master_on and selected and in_hours -%}
-        {#- Setpoints match within half the unit's step: units round, and so do unit systems. -#}
+        {#- Two setpoints count as equal when they differ by less than half the unit's step, because units round what they are sent and so do the conversions between unit systems. -#}
         {%- set tol = step / 2 + 0.01 -%}
         {%- set held = (now() - states[climate_entity].last_changed).total_seconds() if states[climate_entity] is not none else 0 -%}
         {%- set ns = namespace(held_open=false, not_settled_closed=false) -%}
         {%- for window in windows -%}
-          {#- A removed sensor reads as None here; it blocks a start and must not raise. -#}
+          {#- A window sensor that has been removed has no state at all. That must block a start, and it must not cause an error. -#}
           {%- set contact = states[window] -%}
           {%- set contact_held = (now() - contact.last_changed).total_seconds() if contact is not none else 0 -%}
           {%- if is_state(window, 'on') and contact_held >= window_open_minutes * 60 %}{% set ns.held_open = true %}{% endif -%}
@@ -342,29 +428,26 @@ actions:
           {%- set setpoint = state_attr(climate_entity, 'temperature') | float(-999) -%}
           {%- set fan = state_attr(climate_entity, 'fan_mode') -%}
           {%- set fan_modes = state_attr(climate_entity, 'fan_modes') or [] -%}
-          {#- Set by a probe that went on to cool: put the fan back while running, before off,
-              for up to three minutes. -#}
+          {#- True when a probe went on to cool and the fan is still at the probe speed. The fan is then put back while the unit is still running, before it is switched off, and this is retried for at most three minutes. -#}
           {%- set fan_back = mode != 'off' and s.get('fan') is not none and s.get('fan') in fan_modes and
               fan not in [none, '', 'unknown', 'unavailable'] and fan != s.get('fan') and
               clock - (s.get('fan_sent') if s.get('fan_sent') is not none else clock) < 180 -%}
           {%- if mode in ['unknown', 'unavailable', 'none', ''] -%}
             hold
           {%- elif s.get('phase') -%}
-            {#- A probe: fan only, read the unit at the end, put the fan back while it runs,
-                then off. The fan is never set on an off unit, every wait has a limit, and when
-                in doubt the unit ends off, never handed back running. -#}
+            {#- A probe is in progress. The steps are: run the fan only, read the unit's own sensor at the end, put the fan back while the unit is still running, and then switch it off. The fan speed is never set on a unit that is off, every wait has a time limit, and when anything is uncertain the unit ends up off rather than being handed back while running. -#}
             {%- set phase = s.get('phase') -%}
             {%- set fan_done = s.get('fan') is none or s.get('fan') not in fan_modes or fan == s.get('fan') or
                 clock - (s.get('fan_sent') or clock) >= 180 -%}
             {%- if mode not in ['fan_only', 'off', 'cool'] or (mode == 'cool' and not s.get('hot_at')) -%}
-              {#- Only a person puts a probing unit in another mode. -#}
+              {#- Only a person would put a probing unit into some other mode, so after a minute it is handed over. -#}
               {{ 'release' if held >= 60 else 'hold' }}
             {%- elif phase == 'probe' -%}
               {%- if not s.get('on_at') and (not allowed or ns.held_open) -%}
                 probe_off
               {%- elif mode == 'off' -%}
                 {%- if s.get('on_at') -%}
-                  {#- Switched off once running: a person, so leave the room alone tonight. -#}
+                  {#- The unit was switched off after it had been seen running, which means a person did it, so the room is left alone for the rest of the night. -#}
                   {{ 'probe_released' if held >= 120 else 'hold' }}
                 {%- elif clock - (s.get('last_probe_at') or 0) >= 300 -%}
                   probe_off
@@ -385,7 +468,7 @@ actions:
               {%- if mode == 'cool' -%}
                 probe_cool_ok
               {%- elif mode == 'off' -%}
-                {#- A person's off; made sure off anyway, so a late cool cannot run on unowned. -#}
+                {#- A person switched the unit off. Off is sent once more anyway, so that a delayed cool command cannot start the unit with nobody in charge of it. -#}
                 {{ 'probe_off_released' if held >= 120 else 'hold' }}
               {%- elif not allowed or ns.held_open or clock - (s.get('hot_at') or clock) >= 300 -%}
                 probe_restore
@@ -393,7 +476,7 @@ actions:
                 {{ 'probe_hot' if age >= 60 else 'hold' }}
               {%- endif -%}
             {%- elif mode == 'cool' -%}
-              {#- A cool sent after a hot probe that landed late: ours, so off. -#}
+              {#- This cool command was sent by the automation after a hot probe and arrived late. The unit is therefore still ours, and it is switched off. -#}
               probe_off
             {%- elif phase == 'probe_restore' -%}
               {%- if mode == 'off' -%}
@@ -407,8 +490,7 @@ actions:
               {{ 'probe_finish' if mode == 'off' else ('probe_off' if age >= 60 else 'hold') }}
             {%- endif -%}
           {%- elif s.get('expected') is none -%}
-            {#- The saved state is gone, so there is nothing to run to: make sure it is off,
-                resending until it is. Heat or dry it never sets, so those are a person's. -#}
+            {#- The saved record has been lost, so there is no target to work towards. The safe course is to make sure the unit is off, sending the command again until it is. This automation never sets heat or dry, so those modes must have been chosen by a person. -#}
             {%- if mode not in ['cool', 'fan_only', 'off'] -%}
               {{ 'release' if held >= 60 else 'hold' }}
             {%- elif mode == 'off' -%}
@@ -417,8 +499,7 @@ actions:
               {{ 'stop' if not s.get('stopping') or age >= 120 else 'hold' }}
             {%- endif -%}
           {%- elif mode not in ['cool', 'off'] -%}
-            {#- This automation only ever sets cool, so another mode held a minute is a person's
-                choice; a passing one while the unit changes state is not. -#}
+            {#- This automation only ever sets cool, so any other mode that lasts for a minute is a person's choice. A different mode that appears only briefly while the unit is changing state is not. -#}
             {{ 'release' if held >= 60 else 'hold' }}
           {%- elif s.get('stopping') -%}
             {%- if mode != 'off' -%}
@@ -434,17 +515,15 @@ actions:
                ('settle' if mode == 'cool' and (setpoint - s.get('expected') | float(-1)) | abs < tol else
                 ('resend' if age >= 120 else 'hold')) }}
           {%- elif s.get('fan_sent') and fan == s.get('fan') -%}
-            {#- Our fan setting landed: it is the baseline again, so a person's change counts. -#}
+            {#- The fan setting the automation sent has been confirmed. It is the reference value again, so from now on a different fan setting is treated as a person's change. -#}
             fan_restored
           {%- elif mode == 'off' -%}
-            {#- Off could be one bad reading or a person: judge it for three minutes and do
-                nothing meanwhile, so a person's off becomes a release and not a stop. -#}
+            {#- An off reading could be a single bad reading or a person switching the unit off. Wait three minutes and do nothing meanwhile, so that a person's off is treated as a hand-back and not as something to stop. -#}
             {{ 'release' if held >= 180 else 'hold' }}
           {%- elif (setpoint != -999 and (setpoint - s.get('expected') | float(-1)) | abs >= tol) or
                    (fan not in [none, '', 'unknown', 'unavailable'] and s.get('running_fan') is not none and fan != s.get('running_fan') and
                     not (s.get('fan_sent') and clock - s.get('fan_sent') < 180)) -%}
-            {#- A missing reading is not a change. A differing one must hold 90 seconds from when
-                it was first seen; nothing else is decided meanwhile, so a person's change is not undone. -#}
+            {#- A missing reading is not a change. A differing reading must last 90 seconds, counted from when it was first seen. Nothing else is decided in the meantime, so a person's change is not undone. -#}
             {%- if not s.get('changed_since') -%}
               mark_change
             {%- elif clock - s.get('changed_since') >= 90 -%}
@@ -459,10 +538,7 @@ actions:
           {%- elif (s.get('expected') | float(-1) - target) | abs >= tol -%}
             retarget
           {%- else -%}
-            {#- A unit at its setpoint often keeps its fan on. Idle long enough, it goes off.
-                Idle: it says so, or its own reading has reached its setpoint (its thermostat is
-                satisfied), for units that never report idle. With the fan running, the unit's
-                reading follows the room. -#}
+            {#- A unit that has reached its setpoint often keeps its fan running. If it stays idle for long enough, it is switched off. A unit is idle when it says so, or, for units that never report idle, when its own reading has reached its setpoint, which means its thermostat is satisfied. While the fan is running, the unit's reading follows the room. -#}
             {%- set reading = state_attr(climate_entity, 'current_temperature') | float(none) -%}
             {%- set idle = idle_stop_minutes > 0 and
                 (state_attr(climate_entity, 'hvac_action') in ['idle', 'fan'] or
@@ -509,7 +585,8 @@ actions:
   - choose:
       - conditions: "{{ decision == 'start' }}"
         sequence:
-          # Save first, so a failure part-way can still be put back.
+          # Save what has to be put back first, so that if a later step fails the unit can
+          # still be returned to how it was.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -520,7 +597,8 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ owned_flag }}"
-          # cool, never heat_cool, so this can never heat a room.
+          # The mode is always cool and never heat_cool, so this automation can never heat a
+          # room.
           - action: climate.set_hvac_mode
             target:
               entity_id: "{{ climate_entity }}"
@@ -562,7 +640,8 @@ actions:
               temperature: "{{ saved.get('expected') }}"
       - conditions: "{{ decision == 'settle' }}"
         sequence:
-          # The fan baseline is read now: a unit that is off may report it differently.
+          # The fan reference value is read now, once the unit is running, because a unit
+          # that is off may report its fan setting differently.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -592,9 +671,11 @@ actions:
               entity_id: "{{ climate_entity }}"
             data:
               hvac_mode: "off"
-      # After off: a setpoint sent just before off was lost on a real unit, while one
-      # sent to an off unit landed within seconds and left it off. A fan changed by a
-      # probe is put back before off instead (restore_fan).
+      # The earlier setpoint is put back after the unit is off, not before. On a real unit
+      # a setpoint sent just before off was lost, while one sent to a unit that was
+      # already off arrived within seconds and left it off. The fan is handled the other
+      # way round: a fan speed changed by a probe is put back before the unit is switched
+      # off, in the restore_fan step further down.
       - conditions: "{{ decision == 'restore_setpoint' }}"
         sequence:
           - action: climate.set_temperature
@@ -663,7 +744,8 @@ actions:
               value: "{{ dict(saved, over_since=stamp) | to_json }}"
       - conditions: "{{ decision == 'probe' }}"
         sequence:
-          # Save first, so a failure part-way can still be put back.
+          # Save what has to be put back first, so that if a later step fails the unit can
+          # still be returned to how it was.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -674,8 +756,8 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ owned_flag }}"
-          # Fan only, and nothing else yet: a fan setting sent to an off unit may switch it on
-          # in whatever mode it was last left in.
+          # Only the fan-only mode is sent at this point, and no fan speed yet. A fan speed
+          # sent to a unit that is off may switch it on in whatever mode it was last left in.
           - action: climate.set_hvac_mode
             target:
               entity_id: "{{ climate_entity }}"
@@ -700,7 +782,8 @@ actions:
               hvac_mode: fan_only
       - conditions: "{{ decision == 'probe_running' }}"
         sequence:
-          # Running now: note its fan to put back, then the quiet speed.
+          # The unit is now seen running. Record its current fan speed so it can be put
+          # back later, and then change the fan to the quiet probe speed.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -717,8 +800,9 @@ actions:
                   fan_mode: "{{ probe_fan }}"
       - conditions: "{{ decision == 'probe_hot' }}"
         sequence:
-          # Over the limit: cool now. The phase stays until cool is confirmed, so a dropped
-          # command is resent rather than mistaken for a person.
+          # The probe found the room over the limit, so start cooling now. The probe phase is
+          # kept until cool is confirmed, so that a command the unit dropped is sent again
+          # instead of being mistaken for a change made by a person.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -752,7 +836,8 @@ actions:
                       value: "{{ room_name }} over the limit (fan reading): cooling to {{ target }}{{ energy }}."
       - conditions: "{{ decision == 'probe_cool_ok' }}"
         sequence:
-          # Cooling confirmed: from here it is an ordinary start, with the fan to put back.
+          # Cooling is confirmed. From here the unit is treated like any ordinary start, with
+          # the earlier fan speed still to be put back.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"
@@ -845,8 +930,9 @@ actions:
               message: "{{ room_name }} switched off during a probe: left alone until the next night."
       - conditions: "{{ decision == 'restore_fan' }}"
         sequence:
-          # The baseline is not rewritten: until this lands, the old speed is still not a
-          # person's change, and it is resent for up to three minutes, then the unit stops.
+          # The reference fan speed is deliberately not rewritten here. Until the command is
+          # confirmed, the old speed is still not counted as a person's change. The command
+          # is sent again for up to three minutes, and after that the unit is switched off.
           - action: input_text.set_value
             target:
               entity_id: "{{ state_store }}"

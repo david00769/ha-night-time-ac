@@ -1,28 +1,45 @@
-# Night time AC helpers: a package. Copy to /config/packages/night_time_ac.yaml.
-# Shared by all rooms, then three helpers per room (repeat for each room).
+# Helpers for the Night time AC blueprint, written as a Home Assistant package.
+#
+# To use this file, copy it to /config/packages/night_time_ac.yaml and restart Home
+# Assistant. Packages must be enabled first by adding the following to
+# configuration.yaml: homeassistant: packages: !include_dir_named packages
+#
+# Helpers that are not named after a room are shared by every room. Each room also
+# needs its own three helpers: a switch, an "owned" flag and a state store. This file
+# defines them for one room called Bedroom. For another room, copy those three helpers
+# and change the room name in both the entity id and the friendly name.
 
 input_boolean:
+  # The master switch, shared by every room.
   night_ac:
     name: Night time AC
     icon: mdi:weather-night
+  # This room's own switch. Turn it off to stop the automation acting in this room.
   night_ac_bedroom:
     name: Night time AC - Bedroom
     icon: mdi:bed
+  # Used only by the automation, to remember that it is the one running this room's
+  # unit. Do not change it by hand.
   night_ac_bedroom_owned:
     name: Night time AC - Bedroom owned
     icon: mdi:robot-outline
 
 input_number:
+  # The temperature limit, shared by every room. The values below are for Celsius. The
+  # comment after each one gives the value to use if Home Assistant is set to Fahrenheit.
   night_ac_limit:
     name: Night time AC limit
     icon: mdi:thermometer
-    min: 18                 # Fahrenheit systems: 64
-    max: 28                 # 82
-    step: 0.5               # 1
-    unit_of_measurement: °C # °F
+    min: 18                 # Use 64 for Fahrenheit.
+    max: 28                 # Use 82 for Fahrenheit.
+    step: 0.5               # Use 1 for Fahrenheit.
+    unit_of_measurement: °C # Use °F for Fahrenheit.
     mode: slider
 
 input_datetime:
+  # The start and end of the hours in which the automation may act. Both hold a time
+  # of day only, with no date. A new helper starts at 00:00, and when the start and end
+  # are equal there are no hours at all, so set both after creating them.
   night_ac_start:
     name: Night time AC start
     has_date: false
@@ -33,9 +50,14 @@ input_datetime:
     has_time: true
 
 input_text:
+  # Optional. Receives a short note each time the automation starts or stops a unit,
+  # and is shown on the example dashboard card.
   night_ac_last_action:
     name: Night time AC last action
     max: 255
+  # Used only by the automation, to remember what it needs to put back. The maximum
+  # length must be 255 or more, because the default of 100 is too short and the
+  # automation will refuse to run.
   night_ac_bedroom_state:
     name: Night time AC - Bedroom state
     max: 255

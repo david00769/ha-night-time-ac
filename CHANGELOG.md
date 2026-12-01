@@ -4,6 +4,17 @@ Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags.
 
+## Unreleased
+
+- Documentation only; there is no change in behaviour, and no automation needs to be
+  edited. The README has been rewritten as a complete guide in full sentences, with a
+  contents list, an explanation of every input, a description of how the night and day
+  logic behaves, and a troubleshooting section. The blueprint's description and the
+  description of every input have been rewritten so that each can be understood without
+  the README, and the explanatory comments in the blueprint, the example files and the
+  tests have been rewritten in full sentences. No input was added, removed or renamed,
+  and no default, selector, trigger, condition, action or template logic was changed.
+
 ## 1.1.0 (2026-11-13)
 
 - **Probing (new, off by default):** a room with no room reading can be probed: run the

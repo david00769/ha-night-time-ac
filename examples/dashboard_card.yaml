@@ -1,4 +1,8 @@
-# A vertical stack: master tile, settings, one switch per room, and a status line.
+# An example card for a Home Assistant dashboard, made of three parts stacked one above
+# the other: a tile that turns the whole system on or off, a list of the shared
+# settings with one switch for each room, and a line of text that says what each room
+# is doing now and shows the last action. The entity ids match the helpers in
+# night_time_ac_helpers.yaml, so change them if you named your helpers differently.
 type: vertical-stack
 cards:
   - type: tile
@@ -19,6 +23,10 @@ cards:
         label: Rooms
       - entity: input_boolean.night_ac_bedroom
         name: Bedroom
+  # The status line. Reading it from the room's saved record, it shows probing while a
+  # probe is running, cooling while the automation is running the unit, left alone
+  # tonight after a person has taken the unit over, off when the room's own switch is off,
+  # and watching otherwise.
   - type: markdown
     content: >-
       {% set owned = is_state('input_boolean.night_ac_bedroom_owned', 'on') %}
