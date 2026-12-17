@@ -6,6 +6,10 @@ the rest of the time.
 
 [![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fdavid00769%2Fha-night-time-ac%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdavid00769%2Fnight_time_ac.yaml)
 
+This repository also has a second blueprint, [Keep a GSSSmartAC air-conditioning bridge
+connected](#keep-a-gssmartac-air-conditioning-bridge-connected), for anyone whose air
+conditioners reach Home Assistant through a GSSSmartAC bridge.
+
 ## Contents
 
 - [What it does](#what-it-does)
@@ -20,6 +24,7 @@ the rest of the time.
 - [Lessons learned on real hardware](#lessons-learned-on-real-hardware)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
+- [Keep a GSSSmartAC air-conditioning bridge connected](#keep-a-gssmartac-air-conditioning-bridge-connected)
 - [Changes between versions](#changes-between-versions)
 - [Development and tests](#development-and-tests)
 - [License](#license)
@@ -438,6 +443,89 @@ checked.
 - Blueprints have no version number. Re-importing a blueprint replaces the file under
   every automation that uses it, so read the changelog first.
 
+## Keep a GSSSmartAC air-conditioning bridge connected
+
+[![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fdavid00769%2Fha-night-time-ac%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdavid00769%2Fgssmartac_bridge_watchdog.yaml)
+
+A GSSSmartAC bridge is a small ESP32 module that connects a ducted or VRF air-conditioning
+system (Toshiba, Daikin, Mitsubishi and others) to Home Assistant over MQTT. Night time AC,
+and anything else that controls those air conditioners, depends on it. This blueprint keeps
+it working.
+
+### Why it exists
+
+After a crash the bridge can restart in **safe mode**. It then stays connected to MQTT, so
+it looks online, but it stops talking to the air conditioners: every one of them reads
+`unknown` and nothing can control them. Safe mode is a saved setting, so switching the
+bridge off and on again does not clear it. On the installation this blueprint was written
+for, that lasted five days before anyone noticed. Turning safe mode off and restarting the
+bridge from Home Assistant fixed it in a minute.
+
+### What it does
+
+- **A crash:** when the bridge reports one (its *Reset reason* sensor turns to `Crash`),
+  you are told at once, even if it then recovers by itself.
+- **A problem:** safe mode is on, or none of the bridge's air conditioners has a state
+  (`unknown` or `unavailable`). Nothing happens until it has lasted for the alert delay,
+  long enough for a firmware upgrade to reboot the bridge.
+- **Recovery:** then, and every 10 minutes while the problem lasts, up to the number of
+  attempts you choose, it turns safe mode off and presses the bridge's Restart button. It
+  never restarts a bridge that started less than 9 minutes ago. You are told when the first
+  restart happens, and told again when the bridge is back.
+- **A power cycle:** if the problem outlasts the attempts, a persistent notification (and a
+  message, if you set a notify action) asks you to switch the bridge off and on. It clears
+  by itself when the bridge is working again.
+- **After a power cycle, a crash or a firmware upgrade:** whenever the bridge starts up in
+  safe mode (which a power cycle does not clear), safe mode is turned off and the bridge
+  restarted 9 minutes later, even after the power-cycle message. If it goes back into safe
+  mode after the blueprint's own restart (its reset reason reads `Reboot`), the blueprint
+  stops restarting it and tells you it keeps returning to safe mode.
+- **While it reboots:** if the bridge's up-time reading is missing, it is treated as just
+  started and is not restarted, so a slow firmware upgrade is left to finish.
+
+It needs no helpers. It never presses the bridge's Upgrade button and never changes an air
+conditioner.
+
+### Finding the bridge's controls
+
+You choose only the bridge's device. The blueprint finds the bridge's *Safe Mode* select,
+*Restart* button, *Reset reason* and *Up time* sensors and its air conditioners among that
+device's entities, by the end of their entity ids (`_safemode`, `_restart`,
+`_reset_reason`, `_up_time`, and the `climate.` domain). So it keeps working when a
+firmware upgrade renames the bridge. One upgrade renamed it from `Toshiba-AC` to
+`gssmartac-dad8`, along with every MQTT topic. It looks only on the bridge's own device,
+because other MQTT devices have Restart buttons too; Zigbee2MQTT, for one, has
+`button.zigbee2mqtt_bridge_restart`.
+
+### The inputs
+
+- **GSSSmartAC bridge:** the bridge's device, as MQTT discovery created it.
+- **Act after (minutes):** how long a problem must last before the blueprint acts. The
+  default is 10.
+- **Software recovery attempts:** how many 10-minute restart rounds to try before asking
+  for a power cycle. The default is 2, so you are asked after 30 minutes.
+- **Notify action:** optional, for example `notify.mobile_app_your_phone`, or a script that
+  takes `title` and `message`. Without one you get only the persistent notification.
+- **Tell me about every crash and restart:** on by default. Turn it off to be messaged only
+  when you have to power-cycle the bridge. Without a notify action, a crash leaves a
+  persistent notification instead.
+
+### Limitations
+
+- If Home Assistant restarts during a problem, the timers start again from when it is back.
+- If the bridge is still broken 24 hours after the first restart, you are not told when it
+  is later back.
+- It cannot fix a bridge that has lost power or Wi-Fi; that is what the power-cycle message
+  is for.
+- After the power-cycle message it stops its timed restarts; it acts again only when the
+  bridge starts up in safe mode for a reason other than its own restart, or when the problem
+  clears and returns. A bridge with no reset-reason sensor is not restarted after a boot.
+- A bridge that crashes after every restart is restarted about every 10 minutes, and each
+  crash is reported (if *Tell me about every crash and restart* is on). Its crash loop is the
+  thing to fix; the messages say so.
+- It presses the first `button.*_restart` on the bridge's device; current firmware has only
+  one.
+
 ## Changes between versions
 
 [`CHANGELOG.md`](CHANGELOG.md) lists every change, and marks any change that needs you to
@@ -454,7 +542,17 @@ uv run --group dev pytest
 
 The tests load the blueprint file itself and render its templates against a small
 stand-in for Home Assistant's template functions. The stand-in is not Home Assistant, so
-every release is also checked on a real Home Assistant instance. The same tests run on
+every release is also checked on a real Home Assistant instance.
+
+The GSSSmartAC bridge blueprint is tested inside a real Home Assistant instead: the tests in
+`ha_tests/` load it as an automation against a fake bridge, with time frozen. Run them with:
+
+```sh
+uv run --isolated --no-project --python 3.13 --with homeassistant \
+  --with pytest-homeassistant-custom-component --with pytest-timeout \
+  pytest -p pytest_homeassistant_custom_component -p no:cacheprovider \
+  --asyncio-mode=auto --timeout=120 ha_tests
+``` The same tests run on
 GitHub for every push and pull request, using `.github/workflows/tests.yml`.
 
 ## License

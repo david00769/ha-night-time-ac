@@ -4,9 +4,12 @@ Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags.
 
-## Unreleased
+## 1.2.0 (2026-12-17)
 
-- Documentation only; there is no change in behaviour, and no automation needs to be
+- **New blueprint, *Keep a GSSSmartAC air-conditioning bridge connected*:** tells you when the
+  bridge crashes, recovers it from safe mode by itself (safe mode off, then a restart), and
+  asks you to power-cycle it only when that fails. Night time AC itself is unchanged.
+- Night time AC documentation only; there is no change in behaviour, and no automation needs to be
   edited. The README has been rewritten as a complete guide in full sentences, with a
   contents list, an explanation of every input, a description of how the night and day
   logic behaves, and a troubleshooting section. The blueprint's description and the

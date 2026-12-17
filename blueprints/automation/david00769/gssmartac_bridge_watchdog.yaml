@@ -1,0 +1,347 @@
+blueprint:
+  name: Keep a GSSSmartAC air-conditioning bridge connected
+  author: david00769
+  homeassistant:
+    min_version: "2024.10.0"
+  description: >-
+    Watches a GSSSmartAC bridge (the ESP32 module that connects a ducted or VRF air-conditioning
+    system to Home Assistant over MQTT), tells you when it crashes, recovers it by itself, and
+    asks you to power-cycle it only when that fails.
+
+
+    Why: after a crash the bridge can restart in **safe mode**. It then stays online to MQTT but
+    stops talking to the air conditioners, so every unit reads `unknown` and nothing controls
+    them, and safe mode is a saved setting that survives a power cycle. On one installation this
+    lasted five days before anyone noticed.
+
+
+    You choose only the bridge device. The blueprint finds the bridge's Safe Mode select, Restart
+    button, reset-reason and up-time sensors and its climate units on that device, so it keeps
+    working when a firmware upgrade renames the bridge's entities.
+
+
+    - **Crash:** when the bridge reports a crash (its reset reason turns to `Crash`), you are
+      told at once, even if it then recovers by itself.
+
+    - **First restart:** when the blueprint first restarts the bridge, you are told, and told
+      again when it is back.
+
+    - **Problem:** safe mode is on, or every air conditioner on the bridge reads `unknown` or
+      `unavailable`, for the alert delay (long enough for a firmware upgrade to reboot).
+
+    - **Recovery:** after the alert delay, and again every 10 minutes while the problem lasts,
+      it turns safe mode off and restarts the bridge, but never one that started less than 9
+      minutes ago (it may be rebooting after a firmware upgrade).
+
+    - **Escalation:** if the problem outlasts the recovery attempts, a notification (and a
+      message, if you give a notify action) asks you to power-cycle the bridge.
+
+    - **After a power cycle or a firmware upgrade:** if the bridge starts up in safe mode, which
+      survives a power cycle, safe mode is turned off and the bridge restarted 9 minutes later.
+
+    - **Back:** when the bridge is working again, the notification clears and you are told.
+
+
+    It never presses the bridge's Upgrade button and never changes an air conditioner.
+  domain: automation
+  source_url: https://github.com/david00769/ha-night-time-ac/blob/main/blueprints/automation/david00769/gssmartac_bridge_watchdog.yaml
+  input:
+    bridge:
+      name: GSSSmartAC bridge
+      description: The bridge's device, as MQTT discovery created it (it has a Safe Mode select and a Restart button).
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+    alert_minutes:
+      name: Act after (minutes)
+      description: How long a problem must last before the blueprint acts. Long enough for a firmware upgrade to reboot.
+      default: 10
+      selector:
+        number:
+          min: 5
+          max: 60
+          unit_of_measurement: min
+    attempts:
+      name: Software recovery attempts
+      description: How many 10-minute recovery rounds to try before asking for a power cycle.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 6
+    notify_action:
+      name: Notify action (optional)
+      description: >-
+        A notify action to message as well as the persistent notification, for example
+        `notify.mobile_app_your_phone` or a script. Leave empty for the persistent notification only.
+      default: ""
+      selector:
+        text: {}
+    notify_on_crash:
+      name: Tell me about every crash and restart
+      description: >-
+        Message you when the bridge reports a crash and when the blueprint first restarts it (and
+        when it is back), not only when you have to power-cycle it.
+      default: true
+      selector:
+        boolean: {}
+
+mode: parallel
+max: 10
+
+trigger_variables:
+  bridge_device: !input bridge
+  alert_minutes: !input alert_minutes
+  attempts: !input attempts
+
+# One test, used by every trigger below: true while the bridge is in safe mode or none of its air
+# conditioners has a state. It stays true while a restarting bridge's units flip between
+# `unavailable` and `unknown`, so the timers below measure the whole problem, not the last flip.
+triggers:
+  - &problem
+    trigger: template
+    id: attempt_0
+    value_template: &is_problem >-
+      {% set ents = device_entities(bridge_device) %}
+      {% set sm = ents | select('match', 'select[.].*_safemode$') | first | default('') %}
+      {% set units = ents | select('match', 'climate[.]') | list %}
+      {{ (sm != '' and is_state(sm, 'On'))
+         or (units | count > 0 and units | reject('is_state', ['unknown', 'unavailable']) | list | count == 0) }}
+    for:
+      minutes: "{{ alert_minutes | int }}"
+  - <<: *problem
+    id: attempt_1
+    for:
+      minutes: "{{ alert_minutes | int + 10 }}"
+  - <<: *problem
+    id: attempt_2
+    for:
+      minutes: "{{ alert_minutes | int + 20 }}"
+  - <<: *problem
+    id: attempt_3
+    for:
+      minutes: "{{ alert_minutes | int + 30 }}"
+  - <<: *problem
+    id: attempt_4
+    for:
+      minutes: "{{ alert_minutes | int + 40 }}"
+  - <<: *problem
+    id: attempt_5
+    for:
+      minutes: "{{ alert_minutes | int + 50 }}"
+  - <<: *problem
+    id: escalate
+    for:
+      minutes: "{{ alert_minutes | int + attempts | int * 10 }}"
+  - trigger: template
+    id: back
+    value_template: >-
+      {% set ents = device_entities(bridge_device) %}
+      {% set sm = ents | select('match', 'select[.].*_safemode$') | first | default('') %}
+      {% set units = ents | select('match', 'climate[.]') | list %}
+      {{ not ((sm != '' and is_state(sm, 'On'))
+              or (units | count > 0 and units | reject('is_state', ['unknown', 'unavailable']) | list | count == 0)) }}
+    for:
+      minutes: 2
+  # The bridge started (a power cycle, a firmware upgrade, a crash) and is in safe mode 9 minutes
+  # later. Safe mode is a saved setting that a power cycle keeps, so take it out again, whatever
+  # the timers above have already done. Once per start: the bridge's up time is 9 to 30 minutes.
+  # Not after a start caused by this blueprint's own restart (reset reason `Reboot`): that would
+  # restart a bridge that keeps returning to safe mode for ever; it tells you instead.
+  - trigger: template
+    id: booted_in_safe_mode
+    value_template: >-
+      {% set ents = device_entities(bridge_device) %}
+      {% set sm = ents | select('match', 'select[.].*_safemode$') | first | default('') %}
+      {% set up = ents | select('match', 'sensor[.].*_up_time$') | first | default('') %}
+      {% set t = as_datetime(states(up)) if up != '' else none %}
+      {% set m = ((now() - t).total_seconds() / 60) if t is not none and t.year > 2000 else -1 %}
+      {{ sm != '' and is_state(sm, 'On') and 9 <= m < 30 }}
+  - trigger: template
+    id: crash
+    value_template: >-
+      {% set rr = device_entities(bridge_device) | select('match', 'sensor[.].*_reset_reason$') | first | default('') %}
+      {{ rr != '' and is_state(rr, 'Crash') }}
+
+variables:
+  bridge_device: !input bridge
+  attempts: !input attempts
+  notify_action: !input notify_action
+  notify_on_crash: !input notify_on_crash
+  ents: "{{ device_entities(bridge_device) }}"
+  safemode: "{{ ents | select('match', 'select[.].*_safemode$') | first | default('') }}"
+  restart: "{{ ents | select('match', 'button[.].*_restart$') | first | default('') }}"
+  up_time: "{{ ents | select('match', 'sensor[.].*_up_time$') | first | default('') }}"
+  reset_reason: "{{ ents | select('match', 'sensor[.].*_reset_reason$') | first | default('') }}"
+  # A start this blueprint did not cause: a power cycle, a crash, an upgrade. Unknown means no.
+  started_by_other: >-
+    {{ reset_reason != '' and states(reset_reason) not in ['Reboot', 'unknown', 'unavailable', ''] }}
+  bridge_name: "{{ device_attr(bridge_device, 'name_by_user') or device_attr(bridge_device, 'name') or 'the air-conditioning bridge' }}"
+  in_safe_mode: "{{ safemode != '' and is_state(safemode, 'On') }}"
+  reason: >-
+    {{ 'it is in safe mode' if in_safe_mode else 'none of its air conditioners has a state (it is not talking to them)' }}
+  # Minutes since the bridge last started (its up-time sensor holds the start time). A bridge with
+  # no up-time sensor counts as long started; one whose reading is missing (it is probably
+  # rebooting, perhaps for a firmware upgrade) counts as just started, so it is not restarted.
+  up_minutes: >-
+    {% set t = as_datetime(states(up_time)) if up_time != '' else none %}
+    {% if up_time == '' %}999
+    {% elif t is not none and t.year > 2000 %}{{ ((now() - t).total_seconds() / 60) | round(1) }}
+    {% else %}0{% endif %}
+  notification_id: "gssmartac_bridge_{{ bridge_device }}"
+  tell: "{{ notify_action | trim != '' }}"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not trigger.id.startswith('attempt_') or (trigger.id.split('_')[1] | int) < (attempts | int) }}
+
+actions:
+  - choose:
+      # A crash: tell at once, even if the bridge recovers by itself.
+      - conditions:
+          - condition: trigger
+            id: crash
+          - condition: template
+            value_template: "{{ notify_on_crash }}"
+        sequence:
+          - variables:
+              title: "{{ bridge_name }} crashed"
+              message: >-
+                The air-conditioning bridge reported a crash. If it does not come back working by
+                itself, it will be restarted automatically.
+          - if:
+              - condition: template
+                value_template: "{{ tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+            else:
+              - action: persistent_notification.create
+                data:
+                  notification_id: "{{ notification_id }}_crash"
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+
+      # A recovery attempt.
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.id.startswith('attempt_') or (trigger.id == 'booted_in_safe_mode' and started_by_other) }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ up_minutes | float >= 9 and restart != '' }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ in_safe_mode }}"
+                then:
+                  - action: select.select_option
+                    continue_on_error: true
+                    target:
+                      entity_id: "{{ safemode }}"
+                    data:
+                      option: "Off"
+                  - delay:
+                      seconds: 10
+              - action: button.press
+                continue_on_error: true
+                target:
+                  entity_id: "{{ restart }}"
+              - action: logbook.log
+                data:
+                  name: "{{ bridge_name }}"
+                  message: "restarted automatically ({{ reason }}{{ ', safe mode off' if in_safe_mode else '' }})."
+          # The first attempt tells you, then waits to tell you it is back.
+          - if:
+              - condition: template
+                value_template: "{{ trigger.id == 'attempt_0' and notify_on_crash and tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ bridge_name }} is not working"
+                  message: >-
+                    The air-conditioning bridge has had a problem for
+                    {{ trigger.for.total_seconds() // 60 | int }} minutes: {{ reason }}. It is being
+                    restarted automatically; you will be told when it is back, or if it needs
+                    you.
+              - wait_for_trigger:
+                  - trigger: template
+                    value_template: >-
+                      {% set ents = device_entities(bridge_device) %}
+                      {% set sm = ents | select('match', 'select[.].*_safemode$') | first | default('') %}
+                      {% set units = ents | select('match', 'climate[.]') | list %}
+                      {{ not ((sm != '' and is_state(sm, 'On'))
+                              or (units | count > 0 and units | reject('is_state', ['unknown', 'unavailable']) | list | count == 0)) }}
+                    for:
+                      minutes: 2
+                timeout:
+                  hours: 24
+                continue_on_timeout: false
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ bridge_name }} is back"
+                  message: "The air-conditioning bridge is talking to the air conditioners again."
+
+      # Back in safe mode after this blueprint's own restart: stop restarting, and say so.
+      - conditions:
+          - condition: trigger
+            id: booted_in_safe_mode
+        sequence:
+          - variables:
+              title: "{{ bridge_name }} keeps returning to safe mode"
+              message: >-
+                The air-conditioning bridge went back into safe mode after being restarted, so it
+                is no longer being restarted automatically. Check its power and wiring, and its
+                web page for errors; switching it off and on lets the blueprint try again.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ notification_id }}"
+              title: "{{ title }}"
+              message: "{{ message }}"
+          - if:
+              - condition: template
+                value_template: "{{ tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+
+      # Software recovery has not worked: ask for a power cycle, once.
+      - conditions:
+          - condition: trigger
+            id: escalate
+        sequence:
+          - variables:
+              title: "{{ bridge_name }} needs a power cycle"
+              message: >-
+                The air-conditioning bridge is still not working after {{ attempts | int }}
+                automatic restart(s): {{ reason }}. Home Assistant cannot control the air
+                conditioners until it is fixed. Switch the bridge's power off and on; if it comes
+                back in safe mode, it is taken out of it automatically 9 minutes later.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ notification_id }}"
+              title: "{{ title }}"
+              message: "{{ message }}"
+          - if:
+              - condition: template
+                value_template: "{{ tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+
+      # Working again: clear the power-cycle notification.
+      - conditions:
+          - condition: trigger
+            id: back
+        sequence:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "{{ notification_id }}"
