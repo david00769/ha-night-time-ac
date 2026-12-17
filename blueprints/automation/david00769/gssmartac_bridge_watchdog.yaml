@@ -99,8 +99,7 @@ trigger_variables:
 # conditioners has a state. It stays true while a restarting bridge's units flip between
 # `unavailable` and `unknown`, so the timers below measure the whole problem, not the last flip.
 triggers:
-  - &problem
-    trigger: template
+  - trigger: template
     id: attempt_0
     value_template: &is_problem >-
       {% set ents = device_entities(bridge_device) %}
@@ -110,28 +109,34 @@ triggers:
          or (units | count > 0 and units | reject('is_state', ['unknown', 'unavailable']) | list | count == 0) }}
     for:
       minutes: "{{ alert_minutes | int }}"
-  - <<: *problem
+  - trigger: template
     id: attempt_1
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + 10 }}"
-  - <<: *problem
+  - trigger: template
     id: attempt_2
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + 20 }}"
-  - <<: *problem
+  - trigger: template
     id: attempt_3
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + 30 }}"
-  - <<: *problem
+  - trigger: template
     id: attempt_4
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + 40 }}"
-  - <<: *problem
+  - trigger: template
     id: attempt_5
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + 50 }}"
-  - <<: *problem
+  - trigger: template
     id: escalate
+    value_template: *is_problem
     for:
       minutes: "{{ alert_minutes | int + attempts | int * 10 }}"
   - trigger: template
