@@ -94,16 +94,20 @@ async def _setup(hass: HomeAssistant, tmp_path: Path, *, safe="Off", units="off"
 
 
 async def _advance(hass: HomeAssistant, minutes: int) -> None:
-    """Move the frozen clock on a minute at a time, letting timers and runs complete."""
+    """Move the frozen clock on a minute at a time, letting timers and runs complete.
+
+    Waiting for Home Assistant to settle would hang on a run that waits for the bridge to come
+    back, so each step gives the event loop a fixed number of turns instead. 20 was too few on
+    GitHub's Linux runners (runs had not yet reached their actions); 500 is ample and fast."""
     for _ in range(minutes):
         CLOCK["f"].tick(timedelta(seconds=45))
         async_fire_time_changed(hass, fire_all=False)
-        for _ in range(20):
+        for _ in range(500):
             await asyncio.sleep(0)
         # The other 15 seconds of the minute: also lets a 10-second delay inside a run finish.
         CLOCK["f"].tick(timedelta(seconds=15))
         async_fire_time_changed(hass, fire_all=False)
-        for _ in range(20):
+        for _ in range(500):
             await asyncio.sleep(0)
 
 
