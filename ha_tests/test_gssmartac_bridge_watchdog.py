@@ -25,6 +25,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 BLUEPRINT = Path(__file__).resolve().parents[1] / "blueprints/automation/david00769/gssmartac_bridge_watchdog.yaml"
 SAFE, RESTART, UPGRADE = "select.hvac_box_7_safemode", "button.hvac_box_7_restart", "button.hvac_box_7_upgrade"
 REASON, UP = "sensor.hvac_box_7_reset_reason", "sensor.hvac_box_7_up_time"
+CONN = "binary_sensor.hvac_box_7_connection_state"
 UNITS = ["climate.hvac_box_7_unit_a", "climate.hvac_box_7_unit_b"]
 ZIGBEE_RESTART = "button.zigbee2mqtt_bridge_restart"
 CLOCK: dict = {}
@@ -65,7 +66,7 @@ def _registry(hass: HomeAssistant) -> None:
     devs, ents = dr.async_get(hass), er.async_get(hass)
     bridge = devs.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("mqtt", "hvac-box-7")}, name="HVAC Box 7")
     zigbee = devs.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("mqtt", "zigbee2mqtt_bridge")}, name="Zigbee2MQTT")
-    for entity_id, device in [(SAFE, bridge), (RESTART, bridge), (UPGRADE, bridge), (REASON, bridge), (UP, bridge),
+    for entity_id, device in [(SAFE, bridge), (RESTART, bridge), (UPGRADE, bridge), (REASON, bridge), (UP, bridge), (CONN, bridge),
                               *[(u, bridge) for u in UNITS], (ZIGBEE_RESTART, zigbee)]:
         domain, obj = entity_id.split(".")
         ents.async_get_or_create(domain, "mqtt", obj, config_entry=entry, device_id=device.id, suggested_object_id=obj)
@@ -262,3 +263,34 @@ async def test_a_bridge_that_keeps_returning_to_safe_mode_is_not_restarted_for_e
     await _advance(hass, 60)
     assert calls.pressed().count(RESTART) == presses
     assert sum(1 for n in calls.notify if "keeps returning to safe mode" in n["title"]) == 1
+
+
+
+# Online but off the air-conditioning bus (23 Dec 2026): the bridge was rewired, came up with
+# safe mode off and its connection state `off`, and its units kept their last readings (36 C in
+# a room at 25 C). Nothing read unknown, so the problem test above never fired. It is reported,
+# without a restart, which cannot fix wiring.
+async def test_off_the_bus_with_frozen_readings_is_reported_without_a_restart(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, units="cool")
+    hass.states.async_set(CONN, "on")
+    await _advance(hass, 1)
+    hass.states.async_set(CONN, "off")
+    await _advance(hass, 9)
+    assert calls.notify == [] and calls.created == []
+    await _advance(hass, 3)
+    assert len(calls.created) == 1 and len(calls.notify) == 1
+    assert "not connected to the air conditioners" in calls.notify[0]["message"]
+    await _advance(hass, 40)
+    assert calls.presses == [] and calls.selects == []      # no restart, no safe-mode change
+    assert len(calls.notify) == 1                            # once
+    hass.states.async_set(CONN, "on")
+    await _advance(hass, 3)
+    assert len(calls.notify) == 2 and "connected" in calls.notify[1]["title"].lower()
+    assert len(calls.dismissed) >= 1
+
+
+async def test_a_bridge_offline_to_mqtt_is_not_reported_as_off_the_bus(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, units="cool")
+    hass.states.async_set(CONN, "unavailable")
+    await _advance(hass, 15)
+    assert not any("not connected to the air conditioners" in n.get("message", "") for n in calls.notify)

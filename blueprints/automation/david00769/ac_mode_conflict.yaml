@@ -21,9 +21,15 @@ blueprint:
 
     - **Resolved:** when no unit conflicts any more, the notification clears and you are told.
 
+    - **Auto-resolve (optional, off by default):** if the conflict is still there after the
+      resolve delay, the units on the losing side are switched to the mode of the rest (on a tie,
+      cool when the rooms average at least the tie temperature, else heat), and you are told. It
+      changes only their mode: never their temperature, never on or off. With a connection entity
+      chosen, it waits while that is not `on`, because the modes it sees may then be stale.
 
-    Units that are off, on auto (heat/cool), fan only or unavailable do not count. It only reads
-    the units: it never changes an air conditioner. Choose only units that share one outdoor unit;
+
+    Units that are off, on auto (heat/cool), fan only or unavailable do not count. Without
+    auto-resolve it only reads the units: it never changes an air conditioner. Choose only units that share one outdoor unit;
     a heat-recovery system, which can heat and cool at once, does not need this.
   domain: automation
   source_url: https://github.com/david00769/ha-night-time-ac/blob/main/blueprints/automation/david00769/ac_mode_conflict.yaml
@@ -45,6 +51,35 @@ blueprint:
           min: 1
           max: 60
           unit_of_measurement: min
+    resolve_after_minutes:
+      name: Auto-resolve after (minutes, 0 = never)
+      description: >-
+        After this long, switch the odd units to the mode of the rest. 0 leaves every unit alone.
+        Longer than the warning, so someone can fix it themselves first.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 120
+          unit_of_measurement: min
+    tie_temperature:
+      name: Tie temperature
+      description: On a tie, cool wins when the rooms' average temperature is at least this, else heat.
+      default: 22
+      selector:
+        number:
+          min: 10
+          max: 35
+          step: 0.5
+          unit_of_measurement: "°C"
+    connection_entity:
+      name: Connection sensor (optional)
+      description: >-
+        A binary sensor that is `on` while the air conditioners' states are live, such as an
+        air-conditioning bridge's connection state. While it is not `on`, nothing is switched.
+      default: ""
+      selector:
+        text: {}
     notify_action:
       name: Notify action (optional)
       description: >-
@@ -75,6 +110,10 @@ triggers:
 
 variables:
   notify_action: !input notify_action
+  resolve_after: !input resolve_after_minutes
+  tie_temperature: !input tie_temperature
+  connection: !input connection_entity
+  resolving: "{{ resolve_after | int > alert_minutes | int }}"
   tell: "{{ notify_action | trim != '' }}"
   notification_id: "ac_mode_conflict_{{ (units | join(',')) | md5 }}"
   heat: "{{ units | select('is_state', 'heat') | list }}"
@@ -89,7 +128,8 @@ variables:
     {{ odd_names | join(', ') }} {{ 'is' if odd_names | count == 1 else 'are' }} on {{ odd_mode }}
     while {{ rest_names | join(', ') }} {{ 'is' if rest_names | count == 1 else 'are' }} on
     {{ 'heat' if odd_mode != 'heat' else 'cool' }}. The outdoor unit can only do one, so the others
-    stall until every unit is set to the same mode.
+    stall until every unit is set to the same mode.{% if resolving %} If it is still like this
+    {{ resolve_after | int }} minutes after it started, the odd ones are switched to match.{% endif %}
 
 actions:
   - action: persistent_notification.create
@@ -105,14 +145,110 @@ actions:
         data:
           title: Air-conditioning mode conflict
           message: "{{ message }}"
-  - wait_for_trigger:
-      - trigger: template
+  - if:
+      - condition: template
+        value_template: "{{ resolving }}"
+    then:
+      - wait_for_trigger: &no_conflict
+          - trigger: template
+            value_template: >-
+              {% set heat = units | select('is_state', 'heat') | list %}
+              {% set cool = units | select('is_state', ['cool', 'dry']) | list %}
+              {{ not (heat | count > 0 and cool | count > 0) }}
+            for:
+              minutes: 1
+        timeout:
+          minutes: "{{ resolve_after | int - alert_minutes | int }}"
+      - if:
+          - condition: template
+            value_template: "{{ wait.trigger is none }}"
+        then:
+          # Wait while the states may be stale: they decide what is switched.
+          - wait_template: "{{ connection | trim == '' or is_state(connection | trim, 'on') }}"
+            timeout:
+              minutes: 1
+          - if:
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+            then:
+              - variables:
+                  stale_message: >-
+                    The conflict is not switched automatically yet: the air conditioners are not
+                    connected ({{ connection }} is not on), so the modes Home Assistant shows may be
+                    stale. It is switched once they are connected again, if it is still there.
+              - if:
+                  - condition: template
+                    value_template: "{{ tell }}"
+                then:
+                  - action: "{{ notify_action | trim }}"
+                    data:
+                      title: Air-conditioning mode conflict
+                      message: "{{ stale_message }}"
+              - wait_template: "{{ is_state(connection | trim, 'on') }}"
+          - variables:
+              heat_now: "{{ units | select('is_state', 'heat') | list }}"
+              cool_now: "{{ units | select('is_state', ['cool', 'dry']) | list }}"
+              inside: >-
+                {% set ns = namespace(sum=0.0, n=0) %}
+                {% for e in heat_now + cool_now %}{% set v = state_attr(e, 'current_temperature') %}
+                  {% if v is number %}{% set ns.sum = ns.sum + v %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}
+                {{ (ns.sum / ns.n) if ns.n > 0 else none }}
+              winner: >-
+                {% if heat_now | count == 0 or cool_now | count == 0 %}none
+                {% elif cool_now | count > heat_now | count %}cool
+                {% elif heat_now | count > cool_now | count %}heat
+                {% elif inside is number %}{{ 'cool' if inside >= tie_temperature | float else 'heat' }}
+                {% else %}none{% endif %}
+              losers: "{{ heat_now if winner == 'cool' else cool_now if winner == 'heat' else [] }}"
+              loser_names: "{{ losers | map('state_attr', 'friendly_name') | list }}"
+          - if:
+              - condition: template
+                value_template: "{{ losers | count > 0 }}"
+            then:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: "{{ losers }}"
+                data:
+                  hvac_mode: "{{ winner }}"
+              - variables:
+                  switched: >-
+                    Switched {{ loser_names | join(', ') }} from {{ 'heat' if winner == 'cool' else 'cool' }}
+                    to {{ winner }} to match the rest of the house.
+              - action: persistent_notification.create
+                data:
+                  notification_id: "{{ notification_id }}"
+                  title: Air-conditioning mode conflict
+                  message: "{{ message }} {{ switched }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ tell }}"
+                then:
+                  - action: "{{ notify_action | trim }}"
+                    data:
+                      title: Air-conditioning mode conflict
+                      message: "{{ switched }}"
+              - wait_for_trigger: *no_conflict
+                timeout:
+                  minutes: 5
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.trigger is none and tell }}"
+                then:
+                  - action: "{{ notify_action | trim }}"
+                    data:
+                      title: Air-conditioning mode conflict
+                      message: >-
+                        The switch to {{ winner }} did not take: the conflict is still there. Set
+                        every unit to the same mode by hand.
+  # Wait for the end of the conflict, unless it has already ended.
+  - if:
+      - condition: template
         value_template: >-
           {% set heat = units | select('is_state', 'heat') | list %}
           {% set cool = units | select('is_state', ['cool', 'dry']) | list %}
-          {{ not (heat | count > 0 and cool | count > 0) }}
-        for:
-          minutes: 1
+          {{ heat | count > 0 and cool | count > 0 }}
+    then:
+      - wait_for_trigger: *no_conflict
   - action: persistent_notification.dismiss
     data:
       notification_id: "{{ notification_id }}"

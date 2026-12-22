@@ -39,18 +39,22 @@ class Calls:
             hass.services.async_register("climate", svc, lambda c: self.climate.append(dict(c.data)))
 
 
-async def _setup(hass: HomeAssistant, tmp_path: Path, notify: str = "notify.phone", **modes: str) -> Calls:
+async def _setup(hass: HomeAssistant, tmp_path: Path, notify: str = "notify.phone", extra: dict | None = None,
+                 temps: dict | None = None, **modes: str) -> Calls:
     hass.config.config_dir = str(tmp_path)
     target = tmp_path / "blueprints/automation/david00769"
     target.mkdir(parents=True)
     shutil.copy(BLUEPRINT, target / BLUEPRINT.name)
     for e, name in ((LIVING, "Living Room AC"), (GREAT, "Great Room AC"), (DINING, "Dining Room AC")):
-        hass.states.async_set(e, modes.get(e.split(".")[1], "cool"), {"friendly_name": name})
+        attrs = {"friendly_name": name}
+        if temps and e in temps:
+            attrs["current_temperature"] = temps[e]
+        hass.states.async_set(e, modes.get(e.split(".")[1], "cool"), attrs)
     assert await async_setup_component(hass, "homeassistant", {})
     calls = Calls(hass)
     assert await async_setup_component(hass, "automation", {"automation": {"use_blueprint": {
         "path": f"david00769/{BLUEPRINT.name}",
-        "input": {"units": [LIVING, GREAT, DINING], "alert_minutes": 5, "notify_action": notify}}}})
+        "input": {"units": [LIVING, GREAT, DINING], "alert_minutes": 5, "notify_action": notify, **(extra or {})}}}})
     await hass.async_block_till_done()
     return calls
 
@@ -120,3 +124,62 @@ async def test_without_a_notify_action_the_notification_still_appears(hass: Home
     _set(hass, LIVING, "heat")
     await _advance(hass, 6)
     assert calls.notify == [] and len(calls.created) == 1
+
+
+
+# Auto-resolve (opt-in, 23 Dec 2026): after `resolve_after_minutes` of conflict, the units on the
+# losing side are switched to the majority's mode. Nothing else about them is changed.
+CONN = "binary_sensor.bridge_connection_state"
+
+
+def _modes_set(calls: Calls) -> list[tuple]:
+    return [(c["entity_id"], c["hvac_mode"]) for c in calls.climate if "hvac_mode" in c]
+
+
+async def test_auto_resolve_switches_the_odd_unit_to_the_majority_mode(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10})
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 6)
+    assert len(calls.notify) == 1 and "10 minutes" in calls.notify[0]["message"]
+    await _advance(hass, 3)
+    assert calls.climate == []                                  # not before 10 minutes
+    await _advance(hass, 2)
+    assert _modes_set(calls) == [([LIVING], "cool")] or _modes_set(calls) == [(LIVING, "cool")]
+    assert len(calls.climate) == 1                               # only the mode, only that unit
+    assert "Switched Living Room AC from heat to cool" in calls.notify[1]["message"]
+    _set(hass, LIVING, "cool")
+    await _advance(hass, 3)
+    assert calls.notify[-1]["title"] == "Air-conditioning mode conflict resolved"
+    assert len(calls.notify) == 3
+
+
+async def test_auto_resolve_on_a_tie_goes_by_the_room_temperature(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10}, dining_room="off",
+                         temps={LIVING: 26.0, GREAT: 27.0})
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 11)
+    assert [str(m) for m in _modes_set(calls)] in ([str(([LIVING], "cool"))], [str((LIVING, "cool"))])
+
+
+async def test_auto_resolve_waits_while_the_bridge_is_not_connected(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10, "connection_entity": CONN})
+    hass.states.async_set(CONN, "off")
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 20)
+    assert calls.climate == []                                   # the modes may be stale
+    assert any("not connected" in n["message"] for n in calls.notify)
+
+
+async def test_auto_resolve_says_so_when_the_switch_does_not_take(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10})
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 17)                                     # the unit stays on heat
+    assert len(_modes_set(calls)) == 1
+    assert "did not take" in calls.notify[-1]["message"]
+
+
+async def test_without_auto_resolve_nothing_is_changed(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path)
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 60)
+    assert calls.climate == []

@@ -163,6 +163,21 @@ triggers:
       {% set t = as_datetime(states(up)) if up != '' else none %}
       {% set m = ((now() - t).total_seconds() / 60) if t is not none and t.year > 2000 else -1 %}
       {{ sm != '' and is_state(sm, 'On') and 9 <= m < 30 }}
+  # Online but off the air-conditioning bus (23 Dec 2026, after rewiring): safe mode off, the
+  # bridge's connection state `off`, and every unit keeping its last reading, so the problem test
+  # above never fires. Reported once, without a restart, which cannot fix wiring. Only while the
+  # units still have states (all unknown is the problem test's case), and only `off`, not
+  # unavailable (that is the bridge offline to MQTT).
+  - trigger: template
+    id: off_bus
+    value_template: >-
+      {% set ents = device_entities(bridge_device) %}
+      {% set conn = ents | select('match', 'binary_sensor[.].*_connection_state$') | first | default('') %}
+      {% set units = ents | select('match', 'climate[.]') | list %}
+      {{ conn != '' and is_state(conn, 'off')
+         and units | reject('is_state', ['unknown', 'unavailable']) | list | count > 0 }}
+    for:
+      minutes: "{{ alert_minutes | int }}"
   - trigger: template
     id: crash
     value_template: >-
@@ -195,6 +210,8 @@ variables:
     {% elif t is not none and t.year > 2000 %}{{ ((now() - t).total_seconds() / 60) | round(1) }}
     {% else %}0{% endif %}
   notification_id: "gssmartac_bridge_{{ bridge_device }}"
+  bus_notification_id: "gssmartac_bridge_bus_{{ bridge_device }}"
+  connection: "{{ ents | select('match', 'binary_sensor[.].*_connection_state$') | first | default('') }}"
   tell: "{{ notify_action | trim != '' }}"
 
 conditions:
@@ -341,6 +358,54 @@ actions:
                 data:
                   title: "{{ title }}"
                   message: "{{ message }}"
+
+      # Online but off the air-conditioning bus: tell, do not restart.
+      - conditions:
+          - condition: trigger
+            id: off_bus
+        sequence:
+          - variables:
+              title: "{{ bridge_name }} is not connected to the air conditioners"
+              message: >-
+                The air-conditioning bridge is online but not connected to the air conditioners:
+                its connection state is off. Their readings in Home Assistant are the last ones it
+                saw and may be stale, and commands do not reach them. A restart does not fix this;
+                check the bridge's wiring to the indoor-unit bus.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ bus_notification_id }}"
+              title: "{{ title }}"
+              message: "{{ message }}"
+          - if:
+              - condition: template
+                value_template: "{{ tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+          # This run waits for the bridge to be back on the bus for 2 minutes (up to a day), then
+          # clears the notification and says so. A Home Assistant restart ends the wait; the
+          # notification then stays until dismissed.
+          - wait_for_trigger:
+              - trigger: template
+                value_template: "{{ connection != '' and is_state(connection, 'on') }}"
+                for:
+                  minutes: 2
+            timeout:
+              hours: 24
+            continue_on_timeout: false
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "{{ bus_notification_id }}"
+          - if:
+              - condition: template
+                value_template: "{{ tell }}"
+            then:
+              - action: "{{ notify_action | trim }}"
+                data:
+                  title: "{{ bridge_name }} is connected to the air conditioners again"
+                  message: Its readings are live again.
 
       # Working again: clear the power-cycle notification.
       - conditions:
