@@ -4,6 +4,28 @@ Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags.
 
+## 1.4.0 (2026-12-23)
+
+No automation needs to be edited.
+
+- **Mode conflict, new opt-in auto-resolve:** *Auto-resolve after (minutes, 0 = never)*, *Tie
+  temperature* and *Connection sensor* are new inputs. With the default 0 the blueprint
+  behaves as in 1.3.0 and still only reads the units. When set, a conflict that lasts that
+  long is cleared by switching the units on the losing side (the side with fewer units) to
+  the mode of the rest; on a tie, cool wins when the rooms average at least the tie
+  temperature. It changes only the mode, tells you what it did, and tells you if the switch
+  did not take. While the connection sensor is not `on`, it waits.
+- **Mode conflict, *Connection sensor* is an entity picker** (binary sensors only), not a
+  text box, so it can be chosen from a list. It was introduced a few hours earlier on the
+  same day as a text input; an empty value still means no sensor.
+- **Bridge watchdog, new "online but off the air-conditioning bus" alert:** when the bridge's
+  connection state is `off` while its units keep their last readings, for the alert delay,
+  you get one notification and no restart, and a message when the connection is back. It
+  needs the bridge's `*_connection_state` sensor; a bridge without one never raises it.
+- README: both blueprints now document every input, the entities the watchdog looks for and
+  what another bridge would need, how to supply your own "is it live" signal, the messages
+  each sends, worked examples and limits.
+
 ## 1.3.0 (2026-12-22)
 
 - **New blueprint, *Warn about an air-conditioning mode conflict*:** tells you when one air

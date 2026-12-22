@@ -170,6 +170,15 @@ async def test_auto_resolve_waits_while_the_bridge_is_not_connected(hass: HomeAs
     assert any("not connected" in n["message"] for n in calls.notify)
 
 
+@pytest.mark.parametrize("empty", ["", None])
+async def test_an_empty_connection_sensor_means_no_such_signal(hass: HomeAssistant, tmp_path: Path, empty) -> None:
+    # The entity selector may hand the blueprint "" or nothing at all; neither may block the switch.
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10, "connection_entity": empty})
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 11)
+    assert len(_modes_set(calls)) == 1
+
+
 async def test_auto_resolve_says_so_when_the_switch_does_not_take(hass: HomeAssistant, tmp_path: Path) -> None:
     calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10})
     _set(hass, LIVING, "heat")

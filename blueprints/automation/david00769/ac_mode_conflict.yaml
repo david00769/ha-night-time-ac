@@ -75,11 +75,15 @@ blueprint:
     connection_entity:
       name: Connection sensor (optional)
       description: >-
-        A binary sensor that is `on` while the air conditioners' states are live, such as an
-        air-conditioning bridge's connection state. While it is not `on`, nothing is switched.
+        A binary sensor that is `on` while the air conditioners' states are live: an
+        air-conditioning bridge's connection state, a ping sensor on the bridge, or a template
+        binary sensor of your own. While it is not `on`, nothing is switched. Leave it empty if
+        you have no such signal; only used when auto-resolve is on.
       default: ""
       selector:
-        text: {}
+        entity:
+          filter:
+            - domain: binary_sensor
     notify_action:
       name: Notify action (optional)
       description: >-
@@ -112,7 +116,9 @@ variables:
   notify_action: !input notify_action
   resolve_after: !input resolve_after_minutes
   tie_temperature: !input tie_temperature
-  connection: !input connection_entity
+  connection_input: !input connection_entity
+  # An optional entity left empty can arrive as "" or as nothing; both mean "no such signal".
+  connection: "{{ connection_input if connection_input else '' }}"
   resolving: "{{ resolve_after | int > alert_minutes | int }}"
   tell: "{{ notify_action | trim != '' }}"
   notification_id: "ac_mode_conflict_{{ (units | join(',')) | md5 }}"

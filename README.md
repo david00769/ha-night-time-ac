@@ -6,9 +6,11 @@ the rest of the time.
 
 [![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fdavid00769%2Fha-night-time-ac%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdavid00769%2Fnight_time_ac.yaml)
 
-This repository also has a second blueprint, [Keep a GSSSmartAC air-conditioning bridge
+This repository also has two more blueprints: [Keep a GSSSmartAC air-conditioning bridge
 connected](#keep-a-gssmartac-air-conditioning-bridge-connected), for anyone whose air
-conditioners reach Home Assistant through a GSSSmartAC bridge.
+conditioners reach Home Assistant through a GSSSmartAC bridge, and [Warn about an
+air-conditioning mode conflict](#warn-about-an-air-conditioning-mode-conflict), for any
+heat-pump system where several indoor units share one outdoor unit.
 
 ## Contents
 
@@ -453,6 +455,10 @@ system (Toshiba, Daikin, Mitsubishi and others) to Home Assistant over MQTT. Nig
 and anything else that controls those air conditioners, depends on it. This blueprint keeps
 it working.
 
+This blueprint is written for that one bridge and its firmware. It is not a general
+"restart anything that stops working" watchdog. [What another bridge would
+need](#what-another-bridge-would-need) says how far it can be reused.
+
 ### Why it exists
 
 After a crash the bridge can restart in **safe mode**. It then stays connected to MQTT, so
@@ -461,6 +467,11 @@ it looks online, but it stops talking to the air conditioners: every one of them
 bridge off and on again does not clear it. On the installation this blueprint was written
 for, that lasted five days before anyone noticed. Turning safe mode off and restarting the
 bridge from Home Assistant fixed it in a minute.
+
+A second failure looked different. After the air-conditioning wiring was changed, the bridge
+stayed online and out of safe mode, but lost its connection to the indoor-unit bus. Home
+Assistant kept showing every unit's last reading, with nothing to say they were frozen. That
+is what the *off the bus* alert below is for.
 
 ### What it does
 
@@ -483,39 +494,107 @@ bridge from Home Assistant fixed it in a minute.
   stops restarting it and tells you it keeps returning to safe mode.
 - **While it reboots:** if the bridge's up-time reading is missing, it is treated as just
   started and is not restarted, so a slow firmware upgrade is left to finish.
+- **Online but off the air-conditioning bus (new in 1.4.0):** the bridge's *Connection
+  state* sensor is `off`, while at least one air conditioner still has a reading (not
+  `unknown` or `unavailable`), and this has lasted for the alert delay. The bridge is then
+  reachable but not talking to the units, and the readings are the last ones it saw. You get
+  a persistent notification and, if you set a notify action, a message. **It does not
+  restart the bridge**, because a restart cannot fix wiring. When the connection state has
+  been `on` for 2 minutes, the notification clears and you are told. It does not fire when
+  the connection state is `unavailable` (the bridge is offline to MQTT, which the problem
+  test above covers) or when every unit is `unknown` (the same).
 
 It needs no helpers. It never presses the bridge's Upgrade button and never changes an air
 conditioner.
 
 ### Finding the bridge's controls
 
-You choose only the bridge's device. The blueprint finds the bridge's *Safe Mode* select,
-*Restart* button, *Reset reason* and *Up time* sensors and its air conditioners among that
-device's entities, by the end of their entity ids (`_safemode`, `_restart`,
-`_reset_reason`, `_up_time`, and the `climate.` domain). So it keeps working when a
-firmware upgrade renames the bridge. One upgrade renamed it from `Toshiba-AC` to
-`gssmartac-dad8`, along with every MQTT topic. It looks only on the bridge's own device,
-because other MQTT devices have Restart buttons too; Zigbee2MQTT, for one, has
-`button.zigbee2mqtt_bridge_restart`.
+You choose only the bridge's device. The blueprint finds everything else among that
+device's entities, by the end of the entity id. This is the whole contract:
+
+| What it needs | Entity id it looks for, on the bridge's device | Used for | If missing |
+| --- | --- | --- | --- |
+| Safe Mode select | `select.*_safemode`; its state is `On` or `Off` | the safe-mode problem; turning safe mode off | safe mode is never seen or changed; the "no unit has a state" problem still works |
+| Restart button | `button.*_restart` (the first one) | restarting the bridge | it never restarts the bridge |
+| Reset reason sensor | `sensor.*_reset_reason`; `Crash` and `Reboot` are the values it reads | crash message; telling its own restart from other starts | no crash message; a start in safe mode is not restarted; you are told it keeps returning to safe mode |
+| Up time sensor | `sensor.*_up_time`; its state is the start time (a timestamp) | never restarting a bridge that started under 9 minutes ago; the boot-in-safe-mode trigger | the bridge counts as started long ago; the boot-in-safe-mode trigger never fires |
+| Connection state | `binary_sensor.*_connection_state`; `on` while it talks to the units | the off-the-bus alert and its all-clear | that alert never fires |
+| Air conditioners | any `climate.` entity on the device | "none of the units has a state" | the problem test looks only at safe mode |
+
+Because it matches the end of the id, it keeps working when a firmware upgrade renames the
+bridge. One upgrade renamed it from `Toshiba-AC` to `gssmartac-dad8`, along with every MQTT
+topic. It looks only on the bridge's own device, because other MQTT devices have Restart
+buttons too; Zigbee2MQTT, for one, has `button.zigbee2mqtt_bridge_restart`.
+
+### What another bridge would need
+
+The matching is on purpose, and it is the only part tied to this bridge, so a different
+bridge can use the blueprint if its device offers entities that end the same way and mean the
+same thing:
+
+- the device must be an MQTT (or other) device that Home Assistant has registered, with its
+  entities attached to it;
+- for the core recovery (safe mode off, restart): a `select` ending `_safemode` with
+  options `On` and `Off`, and a `button` ending `_restart`;
+- for the "not talking to the units" test: `climate` entities on the same device;
+- for the rest: the reset-reason, up-time and connection-state entities in the table above.
+
+Anything missing only switches off the feature that needs it, as the table shows. The
+blueprint does not let you pick each entity separately. That would be five more inputs for a
+blueprint whose logic (safe mode, the 9-minute rule, `Crash` and `Reboot`) is specific to
+this firmware. If your bridge needs different entities, copy the blueprint and change the
+`select(...)` patterns; they are written out in full in the file, once per trigger.
 
 ### The inputs
 
-- **GSSSmartAC bridge:** the bridge's device, as MQTT discovery created it.
-- **Act after (minutes):** how long a problem must last before the blueprint acts. The
-  default is 10.
+- **GSSSmartAC bridge:** the bridge's device, as MQTT discovery created it. The picker lists
+  only MQTT devices. Change it only if you have more than one bridge (make one automation
+  for each).
+- **Act after (minutes):** how long a problem must last before the blueprint acts, from 5 to
+  60. The default is 10, long enough for a firmware upgrade to reboot the bridge. Lower it
+  if you would rather act sooner and your bridge never takes that long to start. This
+  delay also applies to the off-the-bus alert.
 - **Software recovery attempts:** how many 10-minute restart rounds to try before asking
-  for a power cycle. The default is 2, so you are asked after 30 minutes.
+  for a power cycle, from 1 to 6. The default is 2, so with the default delay you are asked
+  after 30 minutes (10 + 2 x 10).
 - **Notify action:** optional, for example `notify.mobile_app_your_phone`, or a script that
-  takes `title` and `message`. Without one you get only the persistent notification.
+  takes `title` and `message`. Without one you get persistent notifications only, and the
+  "is not working" and "is back" messages are not sent at all.
 - **Tell me about every crash and restart:** on by default. Turn it off to be messaged only
-  when you have to power-cycle the bridge. Without a notify action, a crash leaves a
-  persistent notification instead.
+  when you have to power-cycle the bridge or when it is off the bus. Without a notify
+  action, a crash leaves a persistent notification instead.
+
+### Notifications it sends
+
+| When | Where | Clears |
+| --- | --- | --- |
+| The bridge reports a crash | notify action, else a persistent notification (only if *Tell me about every crash and restart* is on) | stays until dismissed |
+| First restart attempt | notify action (needs the setting above); then a second message when it is back | n/a |
+| Needs a power cycle | persistent notification and notify action | when the bridge is working again, 2 minutes after |
+| Keeps returning to safe mode | persistent notification and notify action | stays until dismissed |
+| Online but off the air-conditioning bus | persistent notification and notify action | when the connection is back for 2 minutes |
+
+### Examples
+
+- *The bridge crashes and recovers.* You get "crashed" at once. Nothing else happens.
+- *The bridge sits in safe mode after a crash.* After 10 minutes: safe mode is turned off, the
+  bridge restarts, and you get "is not working" and, once it works, "is back".
+- *It is still broken after 30 minutes.* You get "needs a power cycle". You switch it off and
+  on; if it starts in safe mode, 9 minutes later safe mode is turned off and it restarts.
+- *The wiring is wrong.* The connection state goes `off` and the units keep their last
+  readings. After 10 minutes you are told, once, and nothing is restarted.
 
 ### Limitations
 
 - If Home Assistant restarts during a problem, the timers start again from when it is back.
+- A template trigger fires only when its test changes from false to true. If the bridge was
+  already off the bus (or already in a problem) when the automation was loaded, saved, or
+  Home Assistant started, nothing fires until the test goes false and then true again.
+  Reload the automation after fixing the bridge, or toggle the condition, to re-arm it.
+- The waits for "it is back", and for the off-the-bus all-clear, end if Home Assistant
+  restarts. The off-the-bus notification then stays until you dismiss it.
 - If the bridge is still broken 24 hours after the first restart, you are not told when it
-  is later back.
+  is later back. The same 24-hour limit applies to the off-the-bus all-clear.
 - It cannot fix a bridge that has lost power or Wi-Fi; that is what the power-cycle message
   is for.
 - After the power-cycle message it stops its timed restarts; it acts again only when the
@@ -526,6 +605,9 @@ because other MQTT devices have Restart buttons too; Zigbee2MQTT, for one, has
   thing to fix; the messages say so.
 - It presses the first `button.*_restart` on the bridge's device; current firmware has only
   one.
+- The off-the-bus alert needs the `*_connection_state` sensor. A bridge that is off the bus
+  and also has every unit `unknown` is handled as the first kind of problem (restart), not
+  this one.
 
 ## Warn about an air-conditioning mode conflict
 
@@ -534,7 +616,11 @@ because other MQTT devices have Restart buttons too; Zigbee2MQTT, for one, has
 Indoor units on a heat-pump VRF or multi-head system share one outdoor unit, and the outdoor
 unit can only heat or cool at a time. If one unit is set to heat while others cool, one side
 stands by, usually with nothing more than a small icon on its wall controller. This blueprint
-tells you when that happens. It only reads the units and never changes one.
+tells you when that happens. By default it only reads the units and never changes one. Since
+1.4.0 it can also fix the conflict by itself, if you ask it to.
+
+It works with any `climate` entities. It is not tied to one make of air conditioner or to
+one bridge.
 
 ### Why it exists
 
@@ -551,25 +637,124 @@ air-conditioning bridge was unplugged in the meantime on suspicion of causing it
   AC, Dining Room AC are on cool."*
 - **Resolved:** once no unit has conflicted for a minute, the notification clears and you are
   told.
+- **Auto-resolve (new in 1.4.0, off by default):** if the conflict is still there
+  *Auto-resolve after (minutes)* after it began, it sets the units on the losing side to the
+  mode of the rest. Then it tells you what it switched, and tells you if the switch did not
+  take within 5 minutes.
 
 Units that are off, on auto (heat/cool), on fan only, or unavailable do not count.
 
+#### How auto-resolve decides
+
+The winning side is the one with more units. The units on the other side are the ones
+switched.
+
+- 2 on cool, 1 on heat: the heating unit is set to cool.
+- 1 on cool, 2 on heat: the cooling unit is set to heat.
+- A tie (for example one on heat and one on cool): it averages the `current_temperature` of
+  the units that are on heat, cool or dry. If the average is at least *Tie temperature*, cool
+  wins; otherwise heat wins. If no unit reports a temperature, it changes nothing and you are
+  not told it did.
+- Units on `dry` count as the cool side. A `dry` unit on the losing side is set to `heat`; a
+  unit on `heat` on the losing side is set to `cool`.
+
+It changes only a unit's mode (`climate.set_hvac_mode`). It never changes a temperature,
+turns a unit off or on, or touches a unit that is not part of the conflict. It decides from
+the states at that moment, not from those when the conflict began, so if someone has fixed
+it in the meantime it does nothing.
+
+#### Using your own "is it live?" signal
+
+Home Assistant shows the last state it received. If the thing that reports your air
+conditioners' modes has stopped (a bridge off its bus, an offline gateway), those modes may
+be stale, and switching units on stale information could make things worse. The
+*Connection sensor* input is how you say "only act when the states are live".
+
+Choose any binary sensor that is `on` while the units' states can be trusted:
+
+- a bridge's connection-state sensor (for a GSSSmartAC bridge, `binary_sensor.*_connection_state`);
+- a ping or "device tracker" binary sensor for the gateway;
+- a template binary sensor of your own, for example one that is `on` when the units' last
+  update is under 5 minutes old:
+
+  ```yaml
+  template:
+    - binary_sensor:
+        - name: "AC readings are live"
+          state: >-
+            {{ (now() - states.climate.living_room.last_updated).total_seconds() < 300 }}
+  ```
+
+  This particular test is only a sketch. Air conditioners that do not change often will look
+  stale, so use it only if your units report regularly.
+
+While the sensor is not `on`, auto-resolve waits and sends one message saying so. It then
+waits, with no time limit, until the sensor is `on`, looks again at the units, and switches
+them only if the conflict is still there. If you choose no sensor, auto-resolve always acts
+when its delay is up. Without auto-resolve, this input does nothing.
+
 ### The inputs
 
-- **Air conditioners on one outdoor unit:** the indoor units that share an outdoor unit. Make
-  one automation per outdoor unit if you have several.
+- **Air conditioners on one outdoor unit:** the indoor units that share an outdoor unit
+  (any `climate` entities). Make one automation per outdoor unit if you have several, and
+  choose only units on the same outdoor unit.
 - **Warn after (minutes):** how long a conflict must last before you are told, so that
-  changing modes one room at a time does not set it off. The default is 5.
+  changing modes one room at a time does not set it off. From 1 to 60; the default is 5.
+- **Auto-resolve after (minutes, 0 = never):** how long after the conflict began (counted
+  from when it began, so this includes the warning delay) before the odd units are switched.
+  From 0 to 120. The default 0 turns it off. It only works if it is larger than the warning
+  delay; a value equal to or below the warning delay (5 or less with the default) is the same
+  as 0, and nothing is switched. A good value is 15 to 30, long enough for a person to fix it first.
+- **Tie temperature:** only used on a tie. If the rooms' average temperature is at or above
+  this, cool wins; below it, heat wins. From 10 to 35, default 22. The rooms
+  are averaged in whatever unit their climate entities report, with no conversion, and the
+  input only accepts 10 to 35, so it suits Celsius. With Fahrenheit units a tie is decided
+  badly (every room is above 35); leave auto-resolve off, or avoid ties, in that case.
+- **Connection sensor (optional):** a binary sensor that is `on` while the units' states are
+  live. See above. Empty by default. It is an entity picker, so you can only pick a binary
+  sensor.
 - **Notify action:** optional, for example `notify.mobile_app_your_phone`, or a script that
   takes `title` and `message`. Without one you get only the persistent notification.
+
+### Notifications it sends
+
+| When | Persistent notification | Notify action |
+| --- | --- | --- |
+| Conflict has lasted the warning delay | created (id is stable for the chosen units) | sent |
+| Auto-resolve is waiting for the connection sensor | no | sent, once |
+| Auto-resolve switched units | the notification is updated | sent |
+| The switch did not take in 5 minutes | no | sent |
+| No unit conflicts any more | dismissed | "resolved" |
+
+### Examples
+
+- *Three rooms, one left on heat, auto-resolve off.* After 5 minutes you are told which room
+  is the odd one. Nothing is changed. You press the wall controller.
+- *Same, auto-resolve after 20 minutes, with a connection sensor.* After 5 minutes you are
+  told, and are told that it will be switched at 20. If nobody has fixed it at 20 minutes and
+  the sensor is `on`, the heating room is set to cool and you are told.
+- *Two rooms, one on heat, one on cool, 29 C average, tie temperature 22.* Cool wins, so the
+  heating room is switched to cool.
 
 ### Limitations
 
 - A heat-recovery system can heat and cool at once; it does not need this blueprint.
 - A unit on auto (heat/cool) is not counted, because Home Assistant does not say which way it
   is running.
-- If Home Assistant restarts during a conflict, the run ends and the notification clears; a
-  conflict that is still there is reported again after the delay.
+- A template trigger fires only when its test goes from false to true. If a conflict is
+  already there when the automation is loaded or saved, or when Home Assistant starts, it is
+  not reported until the conflict ends and returns. After editing the automation during a
+  conflict, you will not be told about that conflict.
+- If Home Assistant restarts during a conflict, the run ends and the notification clears. A
+  restart during the wait also ends a pending auto-resolve. A conflict that is still there
+  after the restart is not reported again until it has gone away and come back (see the point
+  above).
+- It runs once at a time (one conflict for the chosen units), and a second conflict that
+  starts while the first run is still waiting is not reported separately.
+- Auto-resolve cannot tell why a unit is on a mode. A person who sets a unit to heat on
+  purpose will have it switched back if the other units outnumber it.
+- If the unit does not accept the mode (some units refuse a mode while another controller
+  holds the outdoor unit), you are told that the switch did not take, once.
 
 ## Changes between versions
 
@@ -597,7 +782,9 @@ uv run --isolated --no-project --python 3.13 --with homeassistant \
   --with pytest-homeassistant-custom-component --with pytest-timeout \
   pytest -p pytest_homeassistant_custom_component -p no:cacheprovider \
   --asyncio-mode=auto --timeout=120 ha_tests
-``` The same tests run on
+```
+
+The same tests run on
 GitHub for every push and pull request, using `.github/workflows/tests.yml`.
 
 ## License

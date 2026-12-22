@@ -16,7 +16,7 @@ blueprint:
 
 
     You choose only the bridge device. The blueprint finds the bridge's Safe Mode select, Restart
-    button, reset-reason and up-time sensors and its climate units on that device, so it keeps
+    button, reset-reason, up-time and connection-state sensors and its climate units on that device, so it keeps
     working when a firmware upgrade renames the bridge's entities.
 
 
@@ -38,6 +38,11 @@ blueprint:
 
     - **After a power cycle or a firmware upgrade:** if the bridge starts up in safe mode, which
       survives a power cycle, safe mode is turned off and the bridge restarted 9 minutes later.
+
+    - **Off the air-conditioning bus:** if the bridge is online and out of safe mode but its
+      connection state is `off` while the units keep their last readings, for the alert delay,
+      you are told once. It is not restarted, because a restart cannot fix wiring. You are told
+      again when the connection is back.
 
     - **Back:** when the bridge is working again, the notification clears and you are told.
 
