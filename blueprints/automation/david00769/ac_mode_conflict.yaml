@@ -1,0 +1,126 @@
+blueprint:
+  name: Warn about an air-conditioning mode conflict
+  author: david00769
+  homeassistant:
+    min_version: "2024.10.0"
+  description: >-
+    Tells you when one air conditioner is heating while another on the same system is cooling,
+    so the whole system does not sit stalled for hours.
+
+
+    Why: indoor units on a heat-pump VRF or multi-head system share one outdoor unit, which can
+    only heat or cool at a time. When one unit is set to heat while others cool (one wrong press
+    of a wall controller is enough), the outdoor unit serves one mode and the rest stand by, often
+    with only a small icon on their controllers. On one installation a single room left on heat
+    stopped all cooling for three hours on a 37 C afternoon.
+
+
+    - **Conflict:** at least one chosen unit is on heat and at least one is on cool or dry, for
+      the alert delay. You are told which unit is the odd one out (the side with fewer units) and
+      which units it conflicts with, by a notification and, if you give one, a notify action.
+
+    - **Resolved:** when no unit conflicts any more, the notification clears and you are told.
+
+
+    Units that are off, on auto (heat/cool), fan only or unavailable do not count. It only reads
+    the units: it never changes an air conditioner. Choose only units that share one outdoor unit;
+    a heat-recovery system, which can heat and cool at once, does not need this.
+  domain: automation
+  source_url: https://github.com/david00769/ha-night-time-ac/blob/main/blueprints/automation/david00769/ac_mode_conflict.yaml
+  input:
+    units:
+      name: Air conditioners on one outdoor unit
+      description: The indoor units that share one outdoor unit.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: climate
+    alert_minutes:
+      name: Warn after (minutes)
+      description: How long a conflict must last before you are told. Long enough to ignore someone changing modes one room at a time.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+    notify_action:
+      name: Notify action (optional)
+      description: >-
+        A notify action to message as well as the persistent notification, for example
+        `notify.mobile_app_your_phone` or a script. Leave empty for the persistent notification only.
+      default: ""
+      selector:
+        text: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  units: !input units
+  alert_minutes: !input alert_minutes
+
+# One run per conflict: it reports the conflict, waits for it to end, then reports that. A Home
+# Assistant restart during the wait ends the run (and clears the notification); a conflict that
+# is still there is reported again after the delay.
+triggers:
+  - trigger: template
+    value_template: >-
+      {% set heat = units | select('is_state', 'heat') | list %}
+      {% set cool = units | select('is_state', ['cool', 'dry']) | list %}
+      {{ heat | count > 0 and cool | count > 0 }}
+    for:
+      minutes: "{{ alert_minutes | int }}"
+
+variables:
+  notify_action: !input notify_action
+  tell: "{{ notify_action | trim != '' }}"
+  notification_id: "ac_mode_conflict_{{ (units | join(',')) | md5 }}"
+  heat: "{{ units | select('is_state', 'heat') | list }}"
+  cool: "{{ units | select('is_state', ['cool', 'dry']) | list }}"
+  # The odd one out is the side with fewer units; on a tie, the heating side.
+  odd: "{{ heat if heat | count <= cool | count else cool }}"
+  rest: "{{ cool if heat | count <= cool | count else heat }}"
+  odd_names: "{{ odd | map('state_attr', 'friendly_name') | list }}"
+  rest_names: "{{ rest | map('state_attr', 'friendly_name') | list }}"
+  odd_mode: "{{ states(odd[0]) }}"
+  message: >-
+    {{ odd_names | join(', ') }} {{ 'is' if odd_names | count == 1 else 'are' }} on {{ odd_mode }}
+    while {{ rest_names | join(', ') }} {{ 'is' if rest_names | count == 1 else 'are' }} on
+    {{ 'heat' if odd_mode != 'heat' else 'cool' }}. The outdoor unit can only do one, so the others
+    stall until every unit is set to the same mode.
+
+actions:
+  - action: persistent_notification.create
+    data:
+      notification_id: "{{ notification_id }}"
+      title: Air-conditioning mode conflict
+      message: "{{ message }}"
+  - if:
+      - condition: template
+        value_template: "{{ tell }}"
+    then:
+      - action: "{{ notify_action | trim }}"
+        data:
+          title: Air-conditioning mode conflict
+          message: "{{ message }}"
+  - wait_for_trigger:
+      - trigger: template
+        value_template: >-
+          {% set heat = units | select('is_state', 'heat') | list %}
+          {% set cool = units | select('is_state', ['cool', 'dry']) | list %}
+          {{ not (heat | count > 0 and cool | count > 0) }}
+        for:
+          minutes: 1
+  - action: persistent_notification.dismiss
+    data:
+      notification_id: "{{ notification_id }}"
+  - if:
+      - condition: template
+        value_template: "{{ tell }}"
+    then:
+      - action: "{{ notify_action | trim }}"
+        data:
+          title: Air-conditioning mode conflict resolved
+          message: Every air conditioner is on the same mode again.

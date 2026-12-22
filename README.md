@@ -25,6 +25,7 @@ conditioners reach Home Assistant through a GSSSmartAC bridge.
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
 - [Keep a GSSSmartAC air-conditioning bridge connected](#keep-a-gssmartac-air-conditioning-bridge-connected)
+- [Warn about an air-conditioning mode conflict](#warn-about-an-air-conditioning-mode-conflict)
 - [Changes between versions](#changes-between-versions)
 - [Development and tests](#development-and-tests)
 - [License](#license)
@@ -525,6 +526,50 @@ because other MQTT devices have Restart buttons too; Zigbee2MQTT, for one, has
   thing to fix; the messages say so.
 - It presses the first `button.*_restart` on the bridge's device; current firmware has only
   one.
+
+## Warn about an air-conditioning mode conflict
+
+[![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fdavid00769%2Fha-night-time-ac%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdavid00769%2Fac_mode_conflict.yaml)
+
+Indoor units on a heat-pump VRF or multi-head system share one outdoor unit, and the outdoor
+unit can only heat or cool at a time. If one unit is set to heat while others cool, one side
+stands by, usually with nothing more than a small icon on its wall controller. This blueprint
+tells you when that happens. It only reads the units and never changes one.
+
+### Why it exists
+
+On one installation, on a 37 C afternoon, a single living-room controller was set to heat by
+mistake. Every other unit stalled for three hours before anyone worked out why; the
+air-conditioning bridge was unplugged in the meantime on suspicion of causing it.
+
+### What it does
+
+- **Conflict:** when at least one chosen unit is on heat and at least one is on cool or dry
+  for the delay, it creates a persistent notification and, if you give one, sends a message.
+  The message names the odd one out (the side with fewer units, the heating side on a tie)
+  and the units it conflicts with, for example *"Living Room AC is on heat while Great Room
+  AC, Dining Room AC are on cool."*
+- **Resolved:** once no unit has conflicted for a minute, the notification clears and you are
+  told.
+
+Units that are off, on auto (heat/cool), on fan only, or unavailable do not count.
+
+### The inputs
+
+- **Air conditioners on one outdoor unit:** the indoor units that share an outdoor unit. Make
+  one automation per outdoor unit if you have several.
+- **Warn after (minutes):** how long a conflict must last before you are told, so that
+  changing modes one room at a time does not set it off. The default is 5.
+- **Notify action:** optional, for example `notify.mobile_app_your_phone`, or a script that
+  takes `title` and `message`. Without one you get only the persistent notification.
+
+### Limitations
+
+- A heat-recovery system can heat and cool at once; it does not need this blueprint.
+- A unit on auto (heat/cool) is not counted, because Home Assistant does not say which way it
+  is running.
+- If Home Assistant restarts during a conflict, the run ends and the notification clears; a
+  conflict that is still there is reported again after the delay.
 
 ## Changes between versions
 

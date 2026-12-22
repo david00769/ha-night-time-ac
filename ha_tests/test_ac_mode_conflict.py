@@ -1,0 +1,122 @@
+"""The air-conditioning mode-conflict blueprint, run as a real automation in Home Assistant.
+
+Three units share one outdoor unit. On a heat-pump VRF or ducted system they cannot heat and cool
+at once: a unit left on heat while others cool stalls them all (on one installation, three hours
+on a 37 C afternoon). The blueprint only reads the units and never changes one. Time is frozen and
+moved on a minute at a time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+BLUEPRINT = Path(__file__).resolve().parents[1] / "blueprints/automation/david00769/ac_mode_conflict.yaml"
+LIVING, GREAT, DINING = "climate.living_room", "climate.great_room", "climate.dining_room"
+CLOCK: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _clock(freezer):
+    freezer.move_to("2026-01-01T01:00:00+00:00")
+    CLOCK["f"] = freezer
+
+
+class Calls:
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.notify, self.created, self.dismissed, self.climate = [], [], [], []
+        hass.services.async_register("notify", "phone", lambda c: self.notify.append(dict(c.data)))
+        hass.services.async_register("persistent_notification", "create", lambda c: self.created.append(dict(c.data)))
+        hass.services.async_register("persistent_notification", "dismiss", lambda c: self.dismissed.append(dict(c.data)))
+        for svc in ("set_hvac_mode", "turn_off", "turn_on", "set_temperature"):
+            hass.services.async_register("climate", svc, lambda c: self.climate.append(dict(c.data)))
+
+
+async def _setup(hass: HomeAssistant, tmp_path: Path, notify: str = "notify.phone", **modes: str) -> Calls:
+    hass.config.config_dir = str(tmp_path)
+    target = tmp_path / "blueprints/automation/david00769"
+    target.mkdir(parents=True)
+    shutil.copy(BLUEPRINT, target / BLUEPRINT.name)
+    for e, name in ((LIVING, "Living Room AC"), (GREAT, "Great Room AC"), (DINING, "Dining Room AC")):
+        hass.states.async_set(e, modes.get(e.split(".")[1], "cool"), {"friendly_name": name})
+    assert await async_setup_component(hass, "homeassistant", {})
+    calls = Calls(hass)
+    assert await async_setup_component(hass, "automation", {"automation": {"use_blueprint": {
+        "path": f"david00769/{BLUEPRINT.name}",
+        "input": {"units": [LIVING, GREAT, DINING], "alert_minutes": 5, "notify_action": notify}}}})
+    await hass.async_block_till_done()
+    return calls
+
+
+def _set(hass: HomeAssistant, entity: str, mode: str) -> None:
+    hass.states.async_set(entity, mode, hass.states.get(entity).attributes)
+
+
+async def _advance(hass: HomeAssistant, minutes: int) -> None:
+    for _ in range(minutes):
+        CLOCK["f"].tick(timedelta(minutes=1))
+        async_fire_time_changed(hass, fire_all=False)
+        for _ in range(200):
+            await asyncio.sleep(0)
+
+
+async def test_a_unit_on_heat_while_others_cool_is_reported_after_the_delay(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path)
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 4)
+    assert calls.notify == [] and calls.created == []          # not before the delay
+    await _advance(hass, 2)
+    assert len(calls.notify) == 1 and len(calls.created) == 1
+    msg = calls.notify[0]["message"]
+    assert "Living Room AC" in msg and "heat" in msg and "Great Room AC" in msg and "Dining Room AC" in msg
+    await _advance(hass, 30)
+    assert len(calls.notify) == 1                              # once per conflict
+    assert calls.climate == []                                 # never changes a unit
+
+
+async def test_a_short_blip_is_not_reported(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path)
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 3)
+    _set(hass, LIVING, "cool")
+    await _advance(hass, 10)
+    assert calls.notify == [] and calls.created == []
+
+
+async def test_resolved_is_reported_and_the_notification_cleared(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path)
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 6)
+    _set(hass, LIVING, "off")
+    await _advance(hass, 2)
+    assert len(calls.notify) == 2 and "resolved" in calls.notify[1]["title"].lower()
+    assert len(calls.dismissed) == 1
+
+
+async def test_the_minority_is_named_when_most_units_heat(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, living_room="heat", great_room="heat", dining_room="heat")
+    _set(hass, DINING, "dry")
+    await _advance(hass, 6)
+    assert len(calls.notify) == 1 and calls.notify[0]["message"].startswith("Dining Room AC is on dry")
+
+
+@pytest.mark.parametrize("mode", ["heat_cool", "fan_only", "off", "unavailable", "unknown"])
+async def test_modes_that_do_not_conflict(hass: HomeAssistant, tmp_path: Path, mode: str) -> None:
+    calls = await _setup(hass, tmp_path)
+    _set(hass, LIVING, mode)
+    await _advance(hass, 10)
+    assert calls.notify == [] and calls.created == []
+
+
+async def test_without_a_notify_action_the_notification_still_appears(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, notify="")
+    _set(hass, LIVING, "heat")
+    await _advance(hass, 6)
+    assert calls.notify == [] and len(calls.created) == 1

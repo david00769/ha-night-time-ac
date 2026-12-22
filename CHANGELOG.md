@@ -4,6 +4,13 @@ Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags.
 
+## 1.3.0 (2026-12-22)
+
+- **New blueprint, *Warn about an air-conditioning mode conflict*:** tells you when one air
+  conditioner is on heat while another on the same outdoor unit is on cool or dry, and again
+  when it is resolved. It only reads the units. Night time AC and the bridge watchdog are
+  unchanged.
+
 ## 1.2.0 (2026-12-17)
 
 - **New blueprint, *Keep a GSSSmartAC air-conditioning bridge connected*:** tells you when the
