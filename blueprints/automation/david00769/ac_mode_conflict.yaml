@@ -100,9 +100,14 @@ trigger_variables:
   units: !input units
   alert_minutes: !input alert_minutes
 
-# One run per conflict: it reports the conflict, waits for it to end, then reports that. A Home
-# Assistant restart during the wait ends the run (and clears the notification); a conflict that
-# is still there is reported again after the delay.
+# One run per conflict: it reports the conflict, waits for it to end, then reports that.
+#
+# A template trigger fires only when its test changes from false to true, so a conflict that is
+# already there when the automation loads (a Home Assistant restart, or a reload after its
+# settings changed) is never seen by it, and a restart ends a run that was waiting. The sweep,
+# every 5 minutes, catches that: it goes on only when the conflict has lasted the delay plus a
+# minute and the automation has not run since it began (see conditions). A sweep that finds
+# nothing stops at the conditions, which do not count as a run.
 triggers:
   - trigger: template
     value_template: >-
@@ -111,6 +116,22 @@ triggers:
       {{ heat | count > 0 and cool | count > 0 }}
     for:
       minutes: "{{ alert_minutes | int }}"
+  - trigger: time_pattern
+    id: sweep
+    minutes: "/5"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id != 'sweep' %}true{% else %}
+        {% set heat = units | select('is_state', 'heat') | list %}
+        {% set cool = units | select('is_state', ['cool', 'dry']) | list %}
+        {% set since = (expand(heat + cool) | map(attribute='last_changed') | map('as_timestamp') | max)
+                       if heat | count > 0 and cool | count > 0 else 0 %}
+        {% set last = this.attributes.last_triggered %}
+        {% set fired = as_timestamp(last) if last else 0 %}
+        {{ since > 0 and now().timestamp() - since >= alert_minutes | int * 60 + 60 and fired < since }}
+      {% endif %}
 
 variables:
   notify_action: !input notify_action

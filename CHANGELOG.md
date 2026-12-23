@@ -22,6 +22,13 @@ No automation needs to be edited.
   connection state is `off` while its units keep their last readings, for the alert delay,
   you get one notification and no restart, and a message when the connection is back. It
   needs the bridge's `*_connection_state` sensor; a bridge without one never raises it.
+- **Both blueprints, a 5-minute sweep for problems already there at load.** Their template
+  triggers fire only on a change from false to true, so a conflict, a bridge in safe mode or
+  a bridge off the bus that was already there when Home Assistant started (or the automation
+  was saved) was never acted on; the watchdog left such a bridge alone for good. Now a sweep
+  every 5 minutes acts on a problem that has lasted the delay plus a minute when the
+  automation has not run since it began. For the watchdog that is one recovery attempt and a
+  message, not the full ladder.
 - README: both blueprints now document every input, the entities the watchdog looks for and
   what another bridge would need, how to supply your own "is it live" signal, the messages
   each sends, worked examples and limits.

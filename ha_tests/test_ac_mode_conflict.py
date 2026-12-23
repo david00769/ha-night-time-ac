@@ -192,3 +192,23 @@ async def test_without_auto_resolve_nothing_is_changed(hass: HomeAssistant, tmp_
     _set(hass, LIVING, "heat")
     await _advance(hass, 60)
     assert calls.climate == []
+
+
+# A conflict already there when the automation loads (a Home Assistant restart, or a reload of a
+# changed automation) has no false-to-true change for the trigger to see. Probed 23 Dec 2026: no
+# alert in 60 minutes. A 5-minute sweep picks up a conflict the automation has not acted on.
+async def test_a_conflict_already_there_at_load_is_reported(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, living_room="heat")
+    await _advance(hass, 12)
+    assert len(calls.notify) == 1 and "Living Room AC" in calls.notify[0]["message"]
+    await _advance(hass, 60)
+    assert len(calls.notify) == 1                              # once
+    _set(hass, LIVING, "cool")
+    await _advance(hass, 3)
+    assert calls.notify[-1]["title"] == "Air-conditioning mode conflict resolved"
+
+
+async def test_a_conflict_already_there_at_load_is_auto_resolved(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10}, living_room="heat")
+    await _advance(hass, 25)
+    assert len(_modes_set(calls)) == 1

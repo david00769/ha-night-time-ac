@@ -586,11 +586,16 @@ this firmware. If your bridge needs different entities, copy the blueprint and c
 
 ### Limitations
 
-- If Home Assistant restarts during a problem, the timers start again from when it is back.
-- A template trigger fires only when its test changes from false to true. If the bridge was
-  already off the bus (or already in a problem) when the automation was loaded, saved, or
-  Home Assistant started, nothing fires until the test goes false and then true again.
-  Reload the automation after fixing the bridge, or toggle the condition, to re-arm it.
+- **A problem already there when the automation loads.** The timers are template triggers,
+  which fire only when their test changes from false to true. A problem that was already there
+  when Home Assistant started, or when the automation was saved, is never seen by them (tested:
+  a bridge in safe mode at load was left alone for 90 minutes). A sweep every 5 minutes covers
+  this: once the problem has lasted the alert delay plus a minute, and the automation has not
+  run since it began, it makes **one** recovery attempt (safe mode off, restart) and tells you,
+  or sends the off-the-bus alert. The 10-minute ladder of further attempts and the power-cycle
+  message do not resume: you are asked to power-cycle the bridge yourself if it is not back.
+  A plain reload of unchanged automations does not lose the timers; Home Assistant only
+  reloads automations whose settings changed.
 - The waits for "it is back", and for the off-the-bus all-clear, end if Home Assistant
   restarts. The off-the-bus notification then stays until you dismiss it.
 - If the bridge is still broken 24 hours after the first restart, you are not told when it
@@ -741,14 +746,16 @@ when its delay is up. Without auto-resolve, this input does nothing.
 - A heat-recovery system can heat and cool at once; it does not need this blueprint.
 - A unit on auto (heat/cool) is not counted, because Home Assistant does not say which way it
   is running.
-- A template trigger fires only when its test goes from false to true. If a conflict is
-  already there when the automation is loaded or saved, or when Home Assistant starts, it is
-  not reported until the conflict ends and returns. After editing the automation during a
-  conflict, you will not be told about that conflict.
-- If Home Assistant restarts during a conflict, the run ends and the notification clears. A
-  restart during the wait also ends a pending auto-resolve. A conflict that is still there
-  after the restart is not reported again until it has gone away and come back (see the point
-  above).
+- **A conflict already there when the automation loads.** The main trigger is a template
+  trigger, which fires only when its test changes from false to true, so a conflict that was
+  already there when Home Assistant started or the automation was saved is not seen by it
+  (tested: no alert in 60 minutes). A sweep every 5 minutes covers this: once the conflict has
+  lasted the warning delay plus a minute, and the automation has not run since it began, it is
+  reported, and auto-resolved if that is on, exactly as a new conflict. So after a restart you
+  hear about a conflict that is still there within the delay plus up to 6 minutes.
+- If Home Assistant restarts during a conflict, the run ends (and with it a pending
+  auto-resolve); the sweep then starts it again as above. You may get the warning twice for
+  one conflict that spans a restart.
 - It runs once at a time (one conflict for the chosen units), and a second conflict that
   starts while the first run is still waiting is not reported separately.
 - Auto-resolve cannot tell why a unit is on a mode. A person who sets a unit to heat on

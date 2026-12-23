@@ -73,7 +73,7 @@ def _registry(hass: HomeAssistant) -> None:
     CLOCK["device"] = bridge.id
 
 
-async def _setup(hass: HomeAssistant, tmp_path: Path, *, safe="Off", units="off", reason="Reboot", up_minutes_ago=60,
+async def _setup(hass: HomeAssistant, tmp_path: Path, *, conn: str | None = None, safe="Off", units="off", reason="Reboot", up_minutes_ago=60,
                  notify="notify.phone", crash=True) -> Calls:
     hass.config.config_dir = str(tmp_path)
     target = tmp_path / "blueprints/automation/david00769"
@@ -81,6 +81,8 @@ async def _setup(hass: HomeAssistant, tmp_path: Path, *, safe="Off", units="off"
     shutil.copy(BLUEPRINT, target / BLUEPRINT.name)
     _registry(hass)
     hass.states.async_set(SAFE, safe)
+    if conn is not None:
+        hass.states.async_set(CONN, conn)
     hass.states.async_set(REASON, reason)
     hass.states.async_set(UP, (dt_util.utcnow() - timedelta(minutes=up_minutes_ago)).isoformat())
     for u in UNITS:
@@ -294,3 +296,25 @@ async def test_a_bridge_offline_to_mqtt_is_not_reported_as_off_the_bus(hass: Hom
     hass.states.async_set(CONN, "unavailable")
     await _advance(hass, 15)
     assert not any("not connected to the air conditioners" in n.get("message", "") for n in calls.notify)
+
+
+# A problem already there when the automation loads (probed 23 Dec 2026: safe mode at load, no
+# restart in 90 minutes). The 5-minute sweep acts once on a problem the automation has not acted
+# on: one recovery attempt and a push; the 10-minute ladder does not resume.
+async def test_a_bridge_already_in_safe_mode_at_load_is_recovered_once(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, safe="On", units="unknown")
+    await _advance(hass, 18)
+    assert calls.pressed().count(RESTART) == 1
+    assert any("before Home Assistant" in n["message"] for n in calls.notify)
+    await _advance(hass, 90)
+    assert calls.pressed().count(RESTART) == 1
+
+
+async def test_off_the_bus_already_at_load_is_reported_once(hass: HomeAssistant, tmp_path: Path) -> None:
+    calls = await _setup(hass, tmp_path, units="cool", conn="off")
+    await _advance(hass, 20)
+    msgs = [n for n in calls.notify if "not connected to the air conditioners" in n.get("message", "")]
+    assert len(msgs) == 1
+    assert calls.presses == []
+    await _advance(hass, 60)
+    assert len([n for n in calls.notify if "not connected" in n.get("message", "")]) == 1

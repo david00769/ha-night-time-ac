@@ -183,6 +183,13 @@ triggers:
          and units | reject('is_state', ['unknown', 'unavailable']) | list | count > 0 }}
     for:
       minutes: "{{ alert_minutes | int }}"
+  # Every 5 minutes: a problem already there when the automation loaded (a Home Assistant
+  # restart, or a reload after its settings changed) is never seen by the template triggers, which
+  # fire only on a change from false to true. The sweep acts once on a problem that has lasted the
+  # delay plus a minute when the automation has not run since it began (see conditions).
+  - trigger: time_pattern
+    id: sweep
+    minutes: "/5"
   - trigger: template
     id: crash
     value_template: >-
@@ -215,6 +222,22 @@ variables:
     {% elif t is not none and t.year > 2000 %}{{ ((now() - t).total_seconds() / 60) | round(1) }}
     {% else %}0{% endif %}
   notification_id: "gssmartac_bridge_{{ bridge_device }}"
+  # For the sweep: when the automation last ran, and whether a problem it has not acted on is there.
+  last_run: >-
+    {% set last = this.attributes.last_triggered %}{{ as_timestamp(last) if last else 0 }}
+  units_on_device: "{{ ents | select('match', 'climate[.]') | list }}"
+  orphan_problem: >-
+    {% set down = units_on_device | count > 0
+                  and units_on_device | reject('is_state', ['unknown', 'unavailable']) | list | count == 0 %}
+    {% if in_safe_mode %}{% set since = as_timestamp(states[safemode].last_changed) %}
+    {% elif down %}{% set since = expand(units_on_device) | map(attribute='last_changed') | map('as_timestamp') | min %}
+    {% else %}{% set since = 0 %}{% endif %}
+    {{ since > 0 and now().timestamp() - since >= alert_minutes | int * 60 + 60 and last_run | float < since }}
+  orphan_off_bus: >-
+    {% set c = ents | select('match', 'binary_sensor[.].*_connection_state$') | first | default('') %}
+    {% set since = as_timestamp(states[c].last_changed) if c != '' and is_state(c, 'off') else 0 %}
+    {{ since > 0 and units_on_device | reject('is_state', ['unknown', 'unavailable']) | list | count > 0
+       and now().timestamp() - since >= alert_minutes | int * 60 + 60 and last_run | float < since }}
   bus_notification_id: "gssmartac_bridge_bus_{{ bridge_device }}"
   connection: "{{ ents | select('match', 'binary_sensor[.].*_connection_state$') | first | default('') }}"
   tell: "{{ notify_action | trim != '' }}"
@@ -223,6 +246,8 @@ conditions:
   - condition: template
     value_template: >-
       {{ not trigger.id.startswith('attempt_') or (trigger.id.split('_')[1] | int) < (attempts | int) }}
+  - condition: template
+    value_template: "{{ trigger.id != 'sweep' or orphan_problem or orphan_off_bus }}"
 
 actions:
   - choose:
@@ -256,7 +281,9 @@ actions:
       # A recovery attempt.
       - conditions:
           - condition: template
-            value_template: "{{ trigger.id.startswith('attempt_') or (trigger.id == 'booted_in_safe_mode' and started_by_other) }}"
+            value_template: >-
+              {{ trigger.id.startswith('attempt_') or (trigger.id == 'booted_in_safe_mode' and started_by_other)
+                 or (trigger.id == 'sweep' and orphan_problem) }}
         sequence:
           - if:
               - condition: template
@@ -282,6 +309,31 @@ actions:
                 data:
                   name: "{{ bridge_name }}"
                   message: "restarted automatically ({{ reason }}{{ ', safe mode off' if in_safe_mode else '' }})."
+          # Found by the sweep: one attempt only, since the 10-minute ladder is not running.
+          - if:
+              - condition: template
+                value_template: "{{ trigger.id == 'sweep' }}"
+            then:
+              - variables:
+                  title: "{{ bridge_name }} is not working"
+                  message: >-
+                    The air-conditioning bridge has had a problem since before Home Assistant
+                    last loaded this automation: {{ reason }}. It was restarted once; it is not
+                    retried automatically. If it is not back in a few minutes, switch its power off
+                    and on.
+              - action: persistent_notification.create
+                data:
+                  notification_id: "{{ notification_id }}"
+                  title: "{{ title }}"
+                  message: "{{ message }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ tell }}"
+                then:
+                  - action: "{{ notify_action | trim }}"
+                    data:
+                      title: "{{ title }}"
+                      message: "{{ message }}"
           # The first attempt tells you, then waits to tell you it is back.
           - if:
               - condition: template
@@ -366,8 +418,8 @@ actions:
 
       # Online but off the air-conditioning bus: tell, do not restart.
       - conditions:
-          - condition: trigger
-            id: off_bus
+          - condition: template
+            value_template: "{{ trigger.id == 'off_bus' or (trigger.id == 'sweep' and orphan_off_bus) }}"
         sequence:
           - variables:
               title: "{{ bridge_name }} is not connected to the air conditioners"
