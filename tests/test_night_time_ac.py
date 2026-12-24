@@ -106,7 +106,7 @@ def render(template, values=None, attrs=None, changed=None, now=NOW, **variables
 
     env = jinja2.Environment()
     env.filters["from_json"] = from_json
-    env.filters["to_json"] = json.dumps
+    env.filters["to_json"] = lambda value: json.dumps(value, separators=(",", ":"))   # as compact as Home Assistant's
     env.tests["is_state"] = is_state
     env.globals.update(states=states, is_state=is_state, is_number=is_number, now=lambda: now,
                        state_attr=lambda entity_id, name: attrs.get(entity_id, {}).get(name))

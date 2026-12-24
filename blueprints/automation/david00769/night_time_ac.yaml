@@ -428,10 +428,12 @@ actions:
           {%- set setpoint = state_attr(climate_entity, 'temperature') | float(-999) -%}
           {%- set fan = state_attr(climate_entity, 'fan_mode') -%}
           {%- set fan_modes = state_attr(climate_entity, 'fan_modes') or [] -%}
-          {#- True when a probe went on to cool and the fan is still at the probe speed. The fan is then put back while the unit is still running, before it is switched off, and this is retried for at most three minutes. -#}
+          {#- True when a probe went on to cool and the fan is still at the probe speed. The fan is then put back while the unit is still running, before it is switched off, and this is retried for at most three minutes. The retry is not started if the time it began cannot be saved (very long fan mode names), because the three minutes would then never run out. -#}
           {%- set fan_back = mode != 'off' and s.get('fan') is not none and s.get('fan') in fan_modes and
               fan not in [none, '', 'unknown', 'unavailable'] and fan != s.get('fan') and
-              clock - (s.get('fan_sent') if s.get('fan_sent') is not none else clock) < 180 -%}
+              clock - (s.get('fan_sent') if s.get('fan_sent') is not none else clock) < 180 and
+              (s.get('fan_sent') is not none or
+               dict(s, fan_sent=clock | int) | to_json | length <= state_attr(state_store, 'max') | int(255)) -%}
           {%- if mode in ['unknown', 'unavailable', 'none', ''] -%}
             hold
           {%- elif s.get('phase') -%}

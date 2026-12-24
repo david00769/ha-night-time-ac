@@ -11,6 +11,10 @@ No automation needs to be edited. If 1.5.0 is never tagged, the 1.6.0 release ca
 
 - **Tests:** the Night time AC blueprint now runs as a real automation in Home Assistant
   (issue #3).
+- **Fixed, very long fan mode names:** after a probe, if the unit ignored the command to put
+  the fan back and the time of that command did not fit in the state store, the command was
+  sent every minute for good and the unit was never switched off. The fan is now left as it
+  is and the unit switched off (issue #4).
 
 ## 1.5.0 (2026-12-24)
 

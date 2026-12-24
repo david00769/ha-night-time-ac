@@ -443,6 +443,10 @@ checked.
 - If *Minutes idle before switching a running unit off* is 0, a room that was cooled
   after a probe has no room reading to stop on, so it cools until the night ends. Keep
   the idle stop switched on if you use probing.
+- **Very long fan mode names** (more than about 20 characters each) can make the notes about a
+  probed room longer than the state store holds. Home Assistant then does not save them and
+  logs `Invalid value`. The unit is still switched off, but the room may be left alone until
+  the next night, as if a person had changed it.
 - Blueprints have no version number. Re-importing a blueprint replaces the file under
   every automation that uses it, so read the changelog first.
 

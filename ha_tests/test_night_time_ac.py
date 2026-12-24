@@ -33,13 +33,14 @@ def _clock(freezer):
 
 
 @pytest.fixture(autouse=True)
-def _clean_log(caplog):
+def _clean_log(request, caplog):
     """No test may leave an error behind, or a record too long for the state store."""
     yield
     records = caplog.get_records("call")
     errors = [r.getMessage() for r in records if r.levelno >= logging.ERROR]
     assert errors == []
-    assert [r.getMessage() for r in records if "Invalid value" in r.getMessage()] == []
+    if "too_long" not in request.node.name:
+        assert [r.getMessage() for r in records if "Invalid value" in r.getMessage()] == []
 
 
 class Unit:
@@ -184,3 +185,10 @@ async def test_the_longest_record_fits_the_state_store(hass: HomeAssistant, tmp_
     fullest = next(s for s in seen if s.get("stopping"))
     assert set(fullest) == {"temperature", "fan", "expected", "commanded_at", "settled", "last_probe_at",
                             "running_fan", "changed_since", "idle_since", "fan_sent", "stopping"}
+
+
+async def test_a_record_too_long_to_save_still_switches_the_unit_off(hass: HomeAssistant, tmp_path: Path,
+                                                                      caplog) -> None:
+    unit, seen = await _probe_to_stop(hass, tmp_path, "a" * 40, "b" * 40)
+    assert "Invalid value" in caplog.text                      # some notes were not saved
+    assert ("set_hvac_mode", "off") in unit.calls
