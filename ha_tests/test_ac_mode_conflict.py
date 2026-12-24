@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -32,11 +32,13 @@ def _clock(freezer):
 class Calls:
     def __init__(self, hass: HomeAssistant) -> None:
         self.notify, self.created, self.dismissed, self.climate = [], [], [], []
-        hass.services.async_register("notify", "phone", lambda c: self.notify.append(dict(c.data)))
-        hass.services.async_register("persistent_notification", "create", lambda c: self.created.append(dict(c.data)))
-        hass.services.async_register("persistent_notification", "dismiss", lambda c: self.dismissed.append(dict(c.data)))
+        # Event-loop callbacks: as plain functions they ran in the thread pool, which a slow runner's
+        # first test did not wait for (issue #2, red on GitHub 22-24 Dec).
+        hass.services.async_register("notify", "phone", callback(lambda c: self.notify.append(dict(c.data))))
+        hass.services.async_register("persistent_notification", "create", callback(lambda c: self.created.append(dict(c.data))))
+        hass.services.async_register("persistent_notification", "dismiss", callback(lambda c: self.dismissed.append(dict(c.data))))
         for svc in ("set_hvac_mode", "turn_off", "turn_on", "set_temperature"):
-            hass.services.async_register("climate", svc, lambda c: self.climate.append(dict(c.data)))
+            hass.services.async_register("climate", svc, callback(lambda c: self.climate.append(dict(c.data))))
 
 
 async def _setup(hass: HomeAssistant, tmp_path: Path, notify: str = "notify.phone", extra: dict | None = None,

@@ -15,7 +15,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -41,16 +41,19 @@ class Calls:
     def __init__(self, hass: HomeAssistant) -> None:
         self.selects, self.presses, self.notify, self.created, self.dismissed = [], [], [], [], []
 
+        # Event-loop callbacks, not thread-pool jobs: a slow runner's first test did not wait for the
+        # pool (issue #2), and async_set must run in the loop.
+        @callback
         def select(call: ServiceCall) -> None:
             self.selects.append(dict(call.data))
             for e in call.data["entity_id"] if isinstance(call.data["entity_id"], list) else [call.data["entity_id"]]:
                 hass.states.async_set(e, call.data["option"])
         hass.services.async_register("select", "select_option", select)
-        hass.services.async_register("button", "press", lambda c: self.presses.append(dict(c.data)))
-        hass.services.async_register("notify", "phone", lambda c: self.notify.append(dict(c.data)))
-        hass.services.async_register("persistent_notification", "create", lambda c: self.created.append(dict(c.data)))
-        hass.services.async_register("persistent_notification", "dismiss", lambda c: self.dismissed.append(dict(c.data)))
-        hass.services.async_register("logbook", "log", lambda c: None)
+        hass.services.async_register("button", "press", callback(lambda c: self.presses.append(dict(c.data))))
+        hass.services.async_register("notify", "phone", callback(lambda c: self.notify.append(dict(c.data))))
+        hass.services.async_register("persistent_notification", "create", callback(lambda c: self.created.append(dict(c.data))))
+        hass.services.async_register("persistent_notification", "dismiss", callback(lambda c: self.dismissed.append(dict(c.data))))
+        hass.services.async_register("logbook", "log", callback(lambda c: None))
 
     def pressed(self) -> list[str]:
         out = []
