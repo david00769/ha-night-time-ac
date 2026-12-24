@@ -446,8 +446,10 @@ checked.
   the idle stop switched on if you use probing.
 - **Very long fan mode names** (more than about 20 characters each) can make the notes about a
   probed room longer than the state store holds. Home Assistant then does not save them and
-  logs `Invalid value`. The unit is still switched off, but the room may be left alone until
-  the next night, as if a person had changed it.
+  logs `Invalid value`. With names of about 40 characters the unit was still switched off in
+  tests, but the room may be left alone until the next night, as if a person had changed it.
+  With names of about 60 characters or more the unit can be left cooling, so do not use
+  probing with names that long.
 - A room sensor that stops reporting keeps showing its last value. Unless *Ignore a room
   reading older than* is set (it is off by default), that value is still believed. If you
   set it, choose a number longer than the sensor's quietest spell: some report only when the
