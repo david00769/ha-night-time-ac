@@ -14,8 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      # Every package pinned in requirements-ha-tests.txt (one place names the versions): unpinned,
+      # uv paired a Home Assistant with a test plugin built for another one (issue #2).
+      - name: Versions under test
+        run: >-
+          uv run --isolated --no-project --python 3.13 --with-requirements requirements-ha-tests.txt
+          python -c "import sys, homeassistant.const as c, importlib.metadata as m;
+          print('Python', sys.version.split()[0], 'Home Assistant', c.__version__,
+          'test plugin', m.version('pytest-homeassistant-custom-component'))"
       - run: >-
-          uv run --isolated --no-project --python 3.13 --with homeassistant
-          --with pytest-homeassistant-custom-component --with pytest-timeout
+          uv run --isolated --no-project --python 3.13 --with-requirements requirements-ha-tests.txt
           pytest -p pytest_homeassistant_custom_component -p no:cacheprovider
           --asyncio-mode=auto --timeout=120 ha_tests -q

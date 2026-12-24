@@ -781,15 +781,18 @@ The tests load the blueprint file itself and render its templates against a smal
 stand-in for Home Assistant's template functions. The stand-in is not Home Assistant, so
 every release is also checked on a real Home Assistant instance.
 
-The GSSSmartAC bridge blueprint is tested inside a real Home Assistant instead: the tests in
-`ha_tests/` load it as an automation against a fake bridge, with time frozen. Run them with:
+The GSSSmartAC bridge and mode-conflict blueprints are tested inside a real Home Assistant
+instead: the tests in `ha_tests/` load each as an automation against fake units, with time
+frozen. The versions are pinned in `requirements-ha-tests.txt` (Home Assistant 2026.2.3 with
+its test plugin). Run them with:
 
 ```sh
-uv run --isolated --no-project --python 3.13 --with homeassistant \
-  --with pytest-homeassistant-custom-component --with pytest-timeout \
+uv run --isolated --no-project --python 3.13 --with-requirements requirements-ha-tests.txt \
   pytest -p pytest_homeassistant_custom_component -p no:cacheprovider \
   --asyncio-mode=auto --timeout=120 ha_tests
 ```
+
+A release is tagged only on a commit whose GitHub run is green.
 
 The same tests run on
 GitHub for every push and pull request, using `.github/workflows/tests.yml`.
