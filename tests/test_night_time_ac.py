@@ -463,13 +463,6 @@ def test_the_setpoint_goes_back_only_after_off():
     assert render(restore[0]["data"]["temperature"], saved={"temperature": 24.0}) == "24.0"
 
 
-def test_the_longest_saved_state_fits_the_state_store():
-    longest = {"temperature": 29.5, "expected": 26.5, "commanded_at": 4102444800.0, "settled": True,
-               "running_fan": "medium-high", "stopping": True, "stopped_at": 4102444800.0, "over_since": 4102444800.0,
-               "idle_since": 4102444800.0, "changed_since": 4102444800.0}
-    assert len(json.dumps(longest)) < 255
-
-
 def test_a_release_hands_the_unit_back_and_remembers_it_for_the_night():
     release = _branch("release")
     assert release[0] == {"action": "input_boolean.turn_off", "target": {"entity_id": "{{ owned_flag }}"}}
@@ -724,19 +717,6 @@ def test_probe_finish_keeps_the_probe_time_and_clear_over_keeps_it_too():
     assert finish == {"last_probe_at": P_START}
     cleared = json.loads(render(_branch("clear_over")[0]["data"]["value"], saved={"over_since": 1, "last_probe_at": 5}))
     assert cleared == {"last_probe_at": 5}
-
-
-def test_the_longest_reachable_state_fits_the_state_store():
-    # Home Assistant's to_json function writes compact JSON, and timestamps are whole
-    # seconds, so the longest possible record is measured on that basis.
-    longest = {"temperature": 29.5, "fan": "medium-high", "expected": 26.5, "commanded_at": 4102444800,
-               "settled": True, "last_probe_at": 4102444800, "running_fan": "medium-high", "fan_sent": 4102444800,
-               "idle_since": 4102444800, "changed_since": 4102444800, "stopping": True}
-    assert len(json.dumps(longest, separators=(",", ":"))) < 255
-    probe = {"phase": "probe_restore", "temperature": 29.5, "commanded_at": 4102444800, "last_probe_at": 4102444800,
-             "on_at": 4102444800, "fan": "medium-high", "hot_at": 4102444800, "expected": 26.5, "settled": False,
-             "fan_sent": 4102444800}
-    assert len(json.dumps(probe, separators=(",", ":"))) < 255
 
 
 def test_a_fan_restore_that_never_landed_does_not_hide_a_persons_fan_change_later():

@@ -5,6 +5,13 @@ any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags, made only on a commit whose
 GitHub run is green; 1.3.0 and 1.4.0 were never tagged, and the v1.4.1 release carries them.
 
+## 1.6.0 (unreleased)
+
+No automation needs to be edited. If 1.5.0 is never tagged, the 1.6.0 release carries it.
+
+- **Tests:** the Night time AC blueprint now runs as a real automation in Home Assistant
+  (issue #3).
+
 ## 1.5.0 (2026-12-24)
 
 No automation needs to be edited.

@@ -798,9 +798,8 @@ The tests load the blueprint file itself and render its templates against a smal
 stand-in for Home Assistant's template functions. The stand-in is not Home Assistant, so
 every release is also checked on a real Home Assistant instance.
 
-The GSSSmartAC bridge and mode-conflict blueprints are tested inside a real Home Assistant
-instead: the tests in `ha_tests/` load each as an automation against fake units, with time
-frozen. The versions are pinned in `requirements-ha-tests.txt` (Home Assistant 2026.2.3 with
+All three blueprints are also tested inside a real Home Assistant: the tests in `ha_tests/`
+load each as an automation against fake units, with time frozen. The versions are pinned in `requirements-ha-tests.txt` (Home Assistant 2026.2.3 with
 its test plugin). Run them with:
 
 ```sh
