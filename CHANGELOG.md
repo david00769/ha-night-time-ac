@@ -2,7 +2,21 @@
 
 Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
-edit your automations is marked **Breaking**. Releases are git tags.
+edit your automations is marked **Breaking**. Releases are git tags, made only on a commit whose
+GitHub run is green; 1.3.0 and 1.4.0 were never tagged, and the v1.4.1 release carries them.
+
+## 1.5.0 (2026-12-24)
+
+No automation needs to be edited.
+
+- **Mode conflict, new optional inputs:** *Units another automation may own* and *Their owned
+  flags*, in the same order. Auto-resolve turns off a listed unit whose flag is on, instead of
+  switching it to the other mode. Without them, nothing changes. Before, auto-resolve could set
+  a bedroom that Night time AC was cooling to heat; Night time AC then let go of it, and it
+  heated all night (issue #1).
+- **Tests:** the Home Assistant test environment is pinned (`requirements-ha-tests.txt`), and
+  the fake services run in the event loop. The GitHub run was red from 22 Dec until this
+  (issue #2).
 
 ## 1.4.1 (2026-12-24)
 

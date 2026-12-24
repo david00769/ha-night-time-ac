@@ -664,9 +664,26 @@ switched.
   unit on `heat` on the losing side is set to `cool`.
 
 It changes only a unit's mode (`climate.set_hvac_mode`). It never changes a temperature,
-turns a unit off or on, or touches a unit that is not part of the conflict. It decides from
+turns a unit on, or touches a unit that is not part of the conflict. The one unit it turns
+off is one another automation is running (next section). It decides from
 the states at that moment, not from those when the conflict began, so if someone has fixed
 it in the meantime it does nothing.
+
+#### With Night time AC (new in 1.5.0)
+
+Night time AC starts a bedroom in cool, even when other units are on heat in the evening, and
+that makes a conflict by itself. If auto-resolve then set that bedroom to heat, Night time AC
+would read it as a person's choice and let go of it: the room would heat at its night setpoint
+all night, with no automation in charge (issue #1).
+
+List those units in *Units another automation may own*, and in *Their owned flags* each one's
+owned flag (Night time AC's *This room's owned flag*), in the same order. When auto-resolve
+would switch a listed unit while its flag is on, it turns that unit off instead and says so.
+The rest of the losing side is switched as usual.
+
+To avoid the conflict in the first place, you can also give Night time AC a template binary
+sensor that is `on` while any other unit is heating, in its *Leave alone while*: the bedroom
+then does not start until the heating stops.
 
 #### Using your own "is it live?" signal
 

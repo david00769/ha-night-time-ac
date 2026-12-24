@@ -155,6 +155,22 @@ async def test_auto_resolve_switches_the_odd_unit_to_the_majority_mode(hass: Hom
     assert len(calls.notify) == 3
 
 
+async def test_auto_resolve_turns_off_a_unit_night_time_ac_owns_instead_of_heating_it(hass: HomeAssistant, tmp_path: Path) -> None:
+    # Issue #1: two units heat in the evening, Night time AC starts the bedroom (here Living) in cool.
+    # Heat wins 2 to 1, but the owned unit must never be set to heat: it is switched off.
+    flag = "input_boolean.living_owned"
+    calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10, "owned_units": [DINING, LIVING],
+                                                "owned_flags": ["input_boolean.dining_owned", flag]},
+                         great_room="heat", dining_room="heat", living_room="off")
+    hass.states.async_set(flag, "on")
+    hass.states.async_set("input_boolean.dining_owned", "off")
+    _set(hass, LIVING, "cool")
+    await _advance(hass, 11)
+    assert _modes_set(calls) in ([([LIVING], "off")], [(LIVING, "off")])        # never ([LIVING], "heat")
+    assert "Turned off Living Room AC: another automation was running it" in calls.notify[1]["message"]
+    assert "Switched" not in calls.notify[1]["message"]
+
+
 async def test_auto_resolve_on_a_tie_goes_by_the_room_temperature(hass: HomeAssistant, tmp_path: Path) -> None:
     calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10}, dining_room="off",
                          temps={LIVING: 26.0, GREAT: 27.0})

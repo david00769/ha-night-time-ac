@@ -84,6 +84,30 @@ blueprint:
         entity:
           filter:
             - domain: binary_sensor
+    owned_units:
+      name: Units another automation may own (optional)
+      description: >-
+        Units that Night time AC (or another automation) may be running, listed in the same order
+        as their owned flags below. When auto-resolve would switch one of them while its flag is
+        on, it switches that unit off instead of to the other mode, and says so: turning a cooled
+        bedroom to heat would leave it heating all night with no automation in charge (issue #1).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: climate
+    owned_flags:
+      name: Their owned flags (optional)
+      description: >-
+        The owned flag of each unit above, in the same order (Night time AC's "This room's owned
+        flag" input_boolean). A unit with no flag at its place is switched as usual.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: input_boolean
     notify_action:
       name: Notify action (optional)
       description: >-
@@ -138,6 +162,8 @@ variables:
   resolve_after: !input resolve_after_minutes
   tie_temperature: !input tie_temperature
   connection_input: !input connection_entity
+  owned_units: !input owned_units
+  owned_flags: !input owned_flags
   # An optional entity left empty can arrive as "" or as nothing; both mean "no such signal".
   connection: "{{ connection_input if connection_input else '' }}"
   resolving: "{{ resolve_after | int > alert_minutes | int }}"
@@ -228,20 +254,46 @@ actions:
                 {% elif inside is number %}{{ 'cool' if inside >= tie_temperature | float else 'heat' }}
                 {% else %}none{% endif %}
               losers: "{{ heat_now if winner == 'cool' else cool_now if winner == 'heat' else [] }}"
-              loser_names: "{{ losers | map('state_attr', 'friendly_name') | list }}"
+              # A loser that another automation owns right now is switched off, not flipped (#1).
+              owned_now: >-
+                {% set ns = namespace(l=[]) %}
+                {% for u in owned_units %}
+                  {% if loop.index0 < owned_flags | count and is_state(owned_flags[loop.index0], 'on') %}
+                    {% set ns.l = ns.l + [u] %}{% endif %}{% endfor %}
+                {{ ns.l }}
+              flip: "{{ losers | reject('in', owned_now) | list }}"
+              stop: "{{ losers | select('in', owned_now) | list }}"
+              loser_names: "{{ flip | map('state_attr', 'friendly_name') | list }}"
+              stop_names: "{{ stop | map('state_attr', 'friendly_name') | list }}"
           - if:
               - condition: template
                 value_template: "{{ losers | count > 0 }}"
             then:
-              - action: climate.set_hvac_mode
-                target:
-                  entity_id: "{{ losers }}"
-                data:
-                  hvac_mode: "{{ winner }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ flip | count > 0 }}"
+                then:
+                  - action: climate.set_hvac_mode
+                    target:
+                      entity_id: "{{ flip }}"
+                    data:
+                      hvac_mode: "{{ winner }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ stop | count > 0 }}"
+                then:
+                  - action: climate.set_hvac_mode
+                    target:
+                      entity_id: "{{ stop }}"
+                    data:
+                      hvac_mode: "off"
               - variables:
                   switched: >-
-                    Switched {{ loser_names | join(', ') }} from {{ 'heat' if winner == 'cool' else 'cool' }}
-                    to {{ winner }} to match the rest of the house.
+                    {% if flip | count > 0 %}Switched {{ loser_names | join(', ') }} from
+                    {{ 'heat' if winner == 'cool' else 'cool' }} to {{ winner }} to match the rest of the house.{% endif %}
+                    {% if stop | count > 0 %}Turned off {{ stop_names | join(', ') }}: another automation
+                    was running {{ 'it' if stop | count == 1 else 'them' }}, so {{ 'it was' if stop | count == 1 else 'they were' }}
+                    not switched to {{ winner }}.{% endif %}
               - action: persistent_notification.create
                 data:
                   notification_id: "{{ notification_id }}"
