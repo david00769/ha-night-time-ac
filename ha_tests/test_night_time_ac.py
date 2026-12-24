@@ -163,7 +163,7 @@ async def test_a_persons_setpoint_is_handed_back(hass: HomeAssistant, tmp_path: 
 
 
 async def test_a_wiped_store_still_ends_with_the_unit_off(hass: HomeAssistant, tmp_path: Path) -> None:
-    unit = await _started(hass, tmp_path)
+    await _started(hass, tmp_path)
     await hass.services.async_call("input_text", "set_value", {"entity_id": STORE, "value": ""}, blocking=True)
     await _advance(hass, 5)
     assert not _owned(hass) and hass.states.get(UNIT).state == "off"
@@ -199,6 +199,6 @@ async def test_the_longest_record_fits_the_state_store(hass: HomeAssistant, tmp_
 
 async def test_a_record_too_long_to_save_still_switches_the_unit_off(hass: HomeAssistant, tmp_path: Path,
                                                                       caplog) -> None:
-    unit, seen = await _probe_to_stop(hass, tmp_path, "a" * 40, "b" * 40)
+    unit, _ = await _probe_to_stop(hass, tmp_path, "a" * 40, "b" * 40)
     assert "Invalid value" in caplog.text                      # some notes were not saved
     assert ("set_hvac_mode", "off") in unit.calls
