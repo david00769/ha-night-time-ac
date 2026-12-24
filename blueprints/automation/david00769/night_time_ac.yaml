@@ -269,6 +269,20 @@ blueprint:
               min: 0
               max: 30
               unit_of_measurement: min
+        room_stale_minutes:
+          name: Ignore a room reading older than (minutes)
+          description: >-
+            A room sensor that has stopped reporting still shows its last value. With a
+            number here, a reading that the sensor has not reported again for that many
+            minutes counts as no reading: it cannot start the unit (the room is probed
+            instead, if probing is on). Some sensors only report when the value changes,
+            so check how often yours reports before choosing a number. 0 turns this off.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 720
+              unit_of_measurement: min
         check_second:
           name: Second of each minute to check
           description: >-
@@ -345,6 +359,7 @@ variables:
   hold_minutes: !input hold_minutes
   cooldown_minutes: !input cooldown_minutes
   idle_stop_minutes: !input idle_stop_minutes
+  room_stale_minutes: !input room_stale_minutes
   probe_every_minutes: !input probe_every_minutes
   probe_minutes: !input probe_minutes
   probe_fan: !input probe_fan
@@ -409,6 +424,7 @@ actions:
         {%- set mode = states(climate_entity) -%}
         {%- set clock = now().timestamp() -%}
         {%- set room = states(room_sensor) | float(none) if room_sensor else none -%}
+        {%- if room is not none and room_stale_minutes > 0 and (now() - states[room_sensor].last_reported).total_seconds() > room_stale_minutes * 60 %}{% set room = none %}{% endif -%}
         {%- set selected = is_state(room_switch, 'on') -%}
         {%- set allowed = master_on and selected and in_hours -%}
         {#- Two setpoints count as equal when they differ by less than half the unit's step, because units round what they are sent and so do the conversions between unit systems. -#}

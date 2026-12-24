@@ -132,6 +132,16 @@ async def test_a_warm_room_starts_after_the_hold_and_settles(hass: HomeAssistant
     assert _owned(hass) and json.loads(hass.states.get(STORE).state)["settled"] is True
 
 
+async def test_a_reading_that_stopped_arriving_does_not_start_the_unit(hass: HomeAssistant, tmp_path: Path) -> None:
+    unit = await _setup(hass, tmp_path, room_stale_minutes=3)
+    await _advance(hass, 10)
+    assert unit.calls == []
+    for _ in range(9):                                   # the same value, reported again each minute
+        hass.states.async_set(ROOM, "23.0")
+        await _advance(hass, 1)
+    assert unit.calls[:1] == [("set_hvac_mode", "cool")]
+
+
 async def test_at_the_limit_it_stops_and_puts_the_setpoint_back(hass: HomeAssistant, tmp_path: Path) -> None:
     unit = await _started(hass, tmp_path)
     unit.calls.clear()

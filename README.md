@@ -180,6 +180,7 @@ descriptions in the editor say the same things in fewer words.
 | Probe fan speed | low | The fan speed used during a probe. |
 | Minutes a window stays open before a running unit stops | 2 | How long a window must stay open before a running unit is switched off. |
 | Minutes every window must be closed before starting | 5 | How long every window must have been closed before the unit may start. |
+| Ignore a room reading older than (minutes) | 0 (off) | A reading the sensor has not reported again for this long counts as no reading: it cannot start the unit, and the room is probed instead if probing is on. A unit already running carries on as with a lost sensor: until the idle stop or the end of the hours. |
 | Second of each minute to check | 0 | The second of each minute at which the room is checked. |
 | Leave alone while | Empty | Entities that must all be off before this room may start. An entity that is unavailable or unknown counts as not off. |
 | Last action text | Empty | An optional text helper that receives a short note when the automation starts a unit, returns it to off, hands it back to a person, or starts a probe because the room was too hot. The end of an ordinary probe is recorded in the logbook only. |
@@ -447,6 +448,10 @@ checked.
   probed room longer than the state store holds. Home Assistant then does not save them and
   logs `Invalid value`. The unit is still switched off, but the room may be left alone until
   the next night, as if a person had changed it.
+- A room sensor that stops reporting keeps showing its last value. Unless *Ignore a room
+  reading older than* is set (it is off by default), that value is still believed. If you
+  set it, choose a number longer than the sensor's quietest spell: some report only when the
+  value changes.
 - Blueprints have no version number. Re-importing a blueprint replaces the file under
   every automation that uses it, so read the changelog first.
 

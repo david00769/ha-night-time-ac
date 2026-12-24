@@ -60,6 +60,7 @@ ROOM = {
     "window_closed_minutes": 5,
     "skip_while": [OTHER],
     "idle_stop_minutes": 10,
+    "room_stale_minutes": 0,
     "probe_every_minutes": 0,
     "probe_minutes": 3,
     "probe_fan": "low",
@@ -78,8 +79,10 @@ class States:
             return None
         seconds = self.changed.get(entity_id, 3600)
         updated = self.changed.get(entity_id + "#updated", seconds)
+        reported = self.changed.get(entity_id + "#reported", updated)
         return SimpleNamespace(state=self(entity_id), last_changed=NOW - timedelta(seconds=seconds),
-                               last_updated=NOW - timedelta(seconds=updated))
+                               last_updated=NOW - timedelta(seconds=updated),
+                               last_reported=NOW - timedelta(seconds=reported))
 
 
 def from_json(text, default=None):
@@ -115,7 +118,7 @@ def render(template, values=None, attrs=None, changed=None, now=NOW, **variables
 
 def decide(mode="off", room="23.0", setpoint=24.0, fan="auto", limit=22.0, master_on=True, in_hours=True,
            selected="on", owned="off", state=None, window="off", window_held=3600, unit_held=3600,
-           unit_updated=None, missing_window=False, other="off", room_vars=None, action="cooling", unit_reading=None, step=None, modes=("off", "cool", "heat", "fan_only"),
+           unit_updated=None, room_changed=3600, room_reported=None, missing_window=False, other="off", room_vars=None, action="cooling", unit_reading=None, step=None, modes=("off", "cool", "heat", "fan_only"),
            fan_modes=("auto", "low", "medium", "high")):
     room_vars = {**ROOM, **(room_vars or {})}
     values = {UNIT: mode, room_vars["room_switch"]: selected, room_vars["owned_flag"]: owned,
@@ -123,6 +126,10 @@ def decide(mode="off", room="23.0", setpoint=24.0, fan="auto", limit=22.0, maste
     if room_vars["room_sensor"]:
         values[room_vars["room_sensor"]] = room
     changed = {UNIT: unit_held, WINDOW: window_held}
+    if room_vars["room_sensor"]:
+        changed[room_vars["room_sensor"]] = room_changed
+        if room_reported is not None:
+            changed[room_vars["room_sensor"] + "#reported"] = room_reported
     if unit_updated is not None:
         changed[UNIT + "#updated"] = unit_updated
     if not missing_window:
@@ -190,6 +197,18 @@ def test_the_room_sensor_alone_decides_start_and_stop_never_the_units_reading():
     assert decide(room_vars={"room_sensor": ""}, unit_reading=30.0, state=OVER) == "clear_over"
     assert decide(room="21.0", unit_reading=30.0, **RUN) == "stop"
     assert decide(room="25.0", unit_reading=30.0, **RUN) == "hold"
+
+
+def test_a_room_reading_that_stopped_arriving_can_be_ignored():
+    stale = {"room_stale_minutes": 30}
+    assert decide(state=OVER, room_changed=1801, room_vars=stale) == "clear_over"
+    assert decide(state=OVER, room_changed=1799, room_vars=stale) == "start"
+    # A steady temperature that the sensor still reports is not stale.
+    assert decide(state=OVER, room_changed=86400, room_reported=60, room_vars=stale) == "start"
+    # Off, which is the default, changes nothing.
+    assert decide(state=OVER, room_changed=86400) == "start"
+    # A unit already running treats it like a lost sensor: it keeps going.
+    assert decide(room="21.0", room_changed=86400, room_vars=stale, **RUN) == "hold"
 
 
 def test_a_stopped_room_waits_the_cooldown():
