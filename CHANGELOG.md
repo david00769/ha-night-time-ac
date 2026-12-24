@@ -4,6 +4,15 @@ Re-importing the blueprint replaces it under every automation that uses it, so
 any change to inputs or behaviour is listed here, and a change that needs you to
 edit your automations is marked **Breaking**. Releases are git tags.
 
+## 1.4.1 (2026-12-24)
+
+No automation needs to be edited.
+
+- **Mode conflict, fixed:** with no conflict, every 5-minute sweep logged `UndefinedError: ...
+  no element 0` (Home Assistant renders the variables before the conditions, and the list of
+  odd units is then empty). Alerts and auto-resolve were not affected. A test now checks that
+  a sweep with no conflict logs no error.
+
 ## 1.4.0 (2026-12-23)
 
 No automation needs to be edited.

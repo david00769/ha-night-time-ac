@@ -212,3 +212,14 @@ async def test_a_conflict_already_there_at_load_is_auto_resolved(hass: HomeAssis
     calls = await _setup(hass, tmp_path, extra={"resolve_after_minutes": 10}, living_room="heat")
     await _advance(hass, 25)
     assert len(_modes_set(calls)) == 1
+
+
+# With no conflict, every sweep must stop at its conditions without an error. The variables are
+# rendered before the conditions, and `odd` is then empty (live, 24 Dec 2026: "no element 0" in
+# every 5-minute trace after the sweep was deployed).
+async def test_a_sweep_with_no_conflict_runs_without_an_error(hass: HomeAssistant, tmp_path: Path,
+                                                              caplog: pytest.LogCaptureFixture) -> None:
+    calls = await _setup(hass, tmp_path)
+    await _advance(hass, 12)
+    assert calls.notify == [] and calls.created == []
+    assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR"] == []

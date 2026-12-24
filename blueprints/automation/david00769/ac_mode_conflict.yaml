@@ -150,7 +150,8 @@ variables:
   rest: "{{ cool if heat | count <= cool | count else heat }}"
   odd_names: "{{ odd | map('state_attr', 'friendly_name') | list }}"
   rest_names: "{{ rest | map('state_attr', 'friendly_name') | list }}"
-  odd_mode: "{{ states(odd[0]) }}"
+  # Variables render before the conditions, on every sweep: with no conflict `odd` is empty.
+  odd_mode: "{{ states(odd[0]) if odd | count > 0 else '' }}"
   message: >-
     {{ odd_names | join(', ') }} {{ 'is' if odd_names | count == 1 else 'are' }} on {{ odd_mode }}
     while {{ rest_names | join(', ') }} {{ 'is' if rest_names | count == 1 else 'are' }} on
