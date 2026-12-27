@@ -202,3 +202,61 @@ async def test_a_record_too_long_to_save_still_switches_the_unit_off(hass: HomeA
     unit, _ = await _probe_to_stop(hass, tmp_path, "a" * 40, "b" * 40)
     assert "Invalid value" in caplog.text                      # some notes were not saved
     assert ("set_hvac_mode", "off") in unit.calls
+
+
+WINDOW = "binary_sensor.01abc_window"
+
+
+async def _with_window(hass: HomeAssistant, tmp_path: Path, window: str = "on", **inputs) -> tuple[Unit, list[dict]]:
+    """A room with a window and a notify action, and the messages that were sent."""
+    pushes: list[dict] = []
+    hass.states.async_set(WINDOW, window, {"friendly_name": "Bedroom window"})
+    hass.services.async_register("notify", "phone", callback(lambda call: pushes.append(dict(call.data))))
+    unit = await _setup(hass, tmp_path, windows=[WINDOW], **{"notify_action": "notify.phone", **inputs})
+    return unit, pushes
+
+
+async def test_an_open_window_that_blocks_a_start_is_told_once(hass: HomeAssistant, tmp_path: Path) -> None:
+    unit, pushes = await _with_window(hass, tmp_path)
+    await _advance(hass, 5)
+    assert pushes == []                                  # over the limit, but not for long enough yet
+    await _advance(hass, 60)
+    assert len(pushes) == 1 and unit.calls == []
+    assert pushes[0]["title"] == "Night time AC"
+    assert "Bedroom AC" in pushes[0]["message"] and "Bedroom window" in pushes[0]["message"]
+    assert "23.0" in pushes[0]["message"] and "22.0" in pushes[0]["message"]
+
+
+async def test_once_a_night_even_after_a_run_and_again_the_next_night(hass: HomeAssistant, tmp_path: Path) -> None:
+    unit, pushes = await _with_window(hass, tmp_path)
+    await _advance(hass, 10)
+    hass.states.async_set(WINDOW, "off")
+    await _advance(hass, 15)
+    assert _owned(hass) and hass.states.get(UNIT).state == "cool"      # closing it starts the unit
+    hass.states.async_set(WINDOW, "on")
+    await _advance(hass, 60)
+    assert not _owned(hass) and hass.states.get(UNIT).state == "off"
+    assert len(pushes) == 1
+    for end, minutes in (("00:01:00", 3), ("23:59:00", 10)):           # the hours end, then begin again
+        await hass.services.async_call("input_datetime", "set_datetime",
+                                       {"entity_id": "input_datetime.1_end", "time": end}, blocking=True)
+        await _advance(hass, minutes)
+    assert len(pushes) == 2
+
+
+@pytest.mark.parametrize("case", ["no notify action", "cool room", "no reading", "window unavailable", "unit running",
+                                  "room not selected"])
+async def test_nothing_is_told_when_the_window_is_not_what_blocks_it(hass: HomeAssistant, tmp_path: Path,
+                                                                     case: str) -> None:
+    unit, pushes = await _with_window(hass, tmp_path, "unavailable" if case == "window unavailable" else "on",
+                                      **({"notify_action": ""} if case == "no notify action" else {}))
+    if case == "cool room":
+        hass.states.async_set(ROOM, "22.2")
+    elif case == "no reading":
+        hass.states.async_set(ROOM, "unavailable")
+    elif case == "unit running":
+        unit.set("cool")
+    elif case == "room not selected":
+        await hass.services.async_call("input_boolean", "turn_off", {"entity_id": SWITCH}, blocking=True)
+    seen = await _advance(hass, 30)
+    assert pushes == [] and unit.calls == [] and seen[-1] == {}

@@ -14,6 +14,9 @@ No automation needs to be edited. If 1.5.0 is never tagged, the 1.6.0 release ca
 - **New, off by default:** *Ignore a room reading older than (minutes)*. A sensor that stopped
   reporting then no longer starts the unit on its last value. Left at 0, nothing changes
   (issue #4).
+- **New, off by default:** *Notify action for an open window*. One message a night when a room
+  is over the limit and only an open window keeps the unit from starting. Left empty, nothing
+  changes.
 - **Fixed, very long fan mode names:** after a probe, if the unit ignored the command to put
   the fan back and the time of that command did not fit in the state store, the command was
   sent every minute for good and the unit was never switched off. The fan is now left as it

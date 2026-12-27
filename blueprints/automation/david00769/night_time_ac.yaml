@@ -317,6 +317,16 @@ blueprint:
             entity:
               filter:
                 domain: input_text
+        notify_action:
+          name: Notify action for an open window (optional)
+          description: >-
+            A notify action, for example `notify.mobile_app_your_phone`, or a script that
+            takes a title and a message. It is called, at most once a night, when the room
+            is over the limit and only an open window keeps the unit from starting. Leave
+            it empty for no message. It needs a room temperature sensor with a reading.
+          default: ""
+          selector:
+            text: {}
         battery_level:
           name: Battery level sensor (optional, for the log)
           description: >-
@@ -368,6 +378,7 @@ variables:
   skip_input: !input skip_while
   skip_while: "{{ [skip_input] if skip_input is string and skip_input else (skip_input or []) }}"
   last_action: !input last_action
+  notify_action: !input notify_action
   battery_level: !input battery_level
   grid_power: !input grid_power
   room_name: "{{ state_attr(climate_entity, 'friendly_name') or climate_entity }}"
@@ -577,8 +588,11 @@ actions:
           {%- set cooled_down = clock - (s.get('stopped_at') or 0) >= cooldown_minutes * 60 -%}
           {%- set others_clear = skip_while | reject('is_state', 'off') | list | count == 0 -%}
           {%- set can_cool = 'cool' in (state_attr(climate_entity, 'hvac_modes') or []) -%}
-          {%- set can_start = allowed and mode == 'off' and can_cool and others_clear and cooled_down and
-              not ns.not_settled_closed and room is not none and room >= limit + margin -%}
+          {%- set too_warm = allowed and mode == 'off' and can_cool and others_clear and cooled_down and
+              room is not none and room >= limit + margin -%}
+          {%- set can_start = too_warm and not ns.not_settled_closed -%}
+          {#- Only an open window stands in the way. Said once a night: `told` stays in the state store until the hours end. -#}
+          {%- set blocked = too_warm and ns.held_open and notify_action | trim != '' and not s.get('told') -%}
           {%- set can_probe = room is none and probe_every_minutes > 0 and allowed and mode == 'off' and can_cool and
               'fan_only' in (state_attr(climate_entity, 'hvac_modes') or []) and others_clear and cooled_down and
               not ns.not_settled_closed and clock - (s.get('last_probe_at') or 0) >= probe_every_minutes * 60 -%}
@@ -587,11 +601,17 @@ actions:
                ('start' if clock - s.get('over_since') >= hold_minutes * 60 else 'hold') }}
           {%- elif can_probe -%}
             probe
+          {%- elif blocked -%}
+            {{ 'mark_blocked' if not s.get('blocked_since') else
+               ('tell_blocked' if clock - s.get('blocked_since') >= hold_minutes * 60 else 'hold') }}
           {%- else -%}
-            {{ 'clear_over' if s.get('over_since') else 'hold' }}
+            {{ 'clear_over' if s.get('over_since') or s.get('blocked_since') or (s.get('told') and not in_hours) else 'hold' }}
           {%- endif -%}
         {%- endif -%}
       saved: "{{ (states(state_store) | from_json({})) if (states(state_store) | from_json({})) is mapping else {} }}"
+      # What a new record keeps for the rest of the night: that the open window has been told.
+      # A probe's record does not keep it, because that record can already nearly fill the store.
+      night: "{{ {'told': 1} if saved.get('told') and in_hours else {} }}"
       stamp: "{{ now().timestamp() | int }}"
       energy: >-
         {%- set parts = [] -%}
@@ -610,8 +630,8 @@ actions:
               entity_id: "{{ state_store }}"
             data:
               value: >-
-                {{ {'temperature': state_attr(climate_entity, 'temperature'), 'expected': target,
-                    'commanded_at': stamp, 'settled': false} | to_json }}
+                {{ dict({'temperature': state_attr(climate_entity, 'temperature'), 'expected': target,
+                         'commanded_at': stamp, 'settled': false}, **night) | to_json }}
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ owned_flag }}"
@@ -711,7 +731,7 @@ actions:
               entity_id: "{{ state_store }}"
             data:
               value: >-
-                {{ dict({'stopped_at': stamp}, **({'last_probe_at': saved.get('last_probe_at')} if saved.get('last_probe_at') else {})) | to_json }}
+                {{ dict(dict(night, stopped_at=stamp), **({'last_probe_at': saved.get('last_probe_at')} if saved.get('last_probe_at') else {})) | to_json }}
           - action: logbook.log
             data:
               name: Night time AC
@@ -760,6 +780,43 @@ actions:
               entity_id: "{{ state_store }}"
             data:
               value: "{{ dict(saved, over_since=stamp) | to_json }}"
+      - conditions: "{{ decision == 'mark_blocked' }}"
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ state_store }}"
+            data:
+              value: "{{ dict(saved, blocked_since=stamp) | to_json }}"
+      - conditions: "{{ decision == 'tell_blocked' }}"
+        sequence:
+          # Saved before the message is sent, so a notify action that fails is not tried
+          # again every minute.
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ state_store }}"
+            data:
+              value: >-
+                {{ dict(saved.items() | rejectattr(0, 'in', ['blocked_since', 'over_since']) | list, told=1) | to_json }}
+          - variables:
+              open_windows: >-
+                {%- set names = namespace(list=[]) -%}
+                {%- for window in windows if is_state(window, 'on') -%}
+                  {%- set names.list = names.list + [state_attr(window, 'friendly_name') or window] -%}
+                {%- endfor -%}
+                {{ names.list | join(', ') }}
+              blocked_message: >-
+                {{ room_name }} has not started: the room is {{ states(room_sensor) | float(0) | round(1) }}, over the
+                {{ limit }} limit, but a window is open ({{ open_windows }}). It can start once the window has been
+                closed for {{ window_closed_minutes }} minutes.
+          - action: logbook.log
+            data:
+              name: Night time AC
+              entity_id: "{{ climate_entity }}"
+              message: "{{ blocked_message }}"
+          - action: "{{ notify_action | trim }}"
+            data:
+              title: Night time AC
+              message: "{{ blocked_message }}"
       - conditions: "{{ decision == 'probe' }}"
         sequence:
           # Save what has to be put back first, so that if a later step fails the unit can
@@ -996,7 +1053,7 @@ actions:
               entity_id: "{{ state_store }}"
             data:
               value: >-
-                {%- set keep = {} -%}
+                {%- set keep = night -%}
                 {%- if saved.get('stopped_at') %}{% set keep = dict(keep, stopped_at=saved.get('stopped_at')) %}{% endif -%}
                 {%- if saved.get('last_probe_at') %}{% set keep = dict(keep, last_probe_at=saved.get('last_probe_at')) %}{% endif -%}
                 {{ keep | to_json }}

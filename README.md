@@ -183,6 +183,7 @@ descriptions in the editor say the same things in fewer words.
 | Ignore a room reading older than (minutes) | 0 (off) | A reading the sensor has not reported again for this long counts as no reading: it cannot start the unit, and the room is probed instead if probing is on. A unit already running carries on as with a lost sensor: until the idle stop or the end of the hours. |
 | Second of each minute to check | 0 | The second of each minute at which the room is checked. |
 | Leave alone while | Empty | Entities that must all be off before this room may start. An entity that is unavailable or unknown counts as not off. |
+| Notify action for an open window | Empty | A notify action (for example `notify.mobile_app_your_phone`) or a script that takes `title` and `message`. It is called when the room has been over the limit for the hold time and only an open window keeps the unit from starting; the message names the window. At most once a night, except that a probe forgets it, so a room whose sensor drops out may be told twice. It needs a room temperature reading: a room that is only probed is never told. |
 | Last action text | Empty | An optional text helper that receives a short note when the automation starts a unit, returns it to off, hands it back to a person, or starts a probe because the room was too hot. The end of an ordinary probe is recorded in the logbook only. |
 | Battery level sensor and Grid power sensor | Empty | Optional sensors whose values are only added to the log message and the last action text. They never influence a decision. |
 

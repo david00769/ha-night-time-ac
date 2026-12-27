@@ -472,7 +472,7 @@ def test_the_start_saves_what_it_will_put_back_before_commanding():
     assert start[0]["action"] == "input_text.set_value"
     assert start[1]["action"] == "input_boolean.turn_on"
     saved = json.loads(render(start[0]["data"]["value"], attrs={UNIT: {"temperature": 24.0}}, climate_entity=UNIT,
-                              target=22.0, stamp=CLOCK))
+                              target=22.0, stamp=CLOCK, night={}))
     assert saved == {"temperature": 24.0, "expected": 22.0, "commanded_at": CLOCK, "settled": False}
 
 
@@ -734,7 +734,7 @@ def test_restore_fan_never_rewrites_the_baseline():
 def test_probe_finish_keeps_the_probe_time_and_clear_over_keeps_it_too():
     finish = json.loads(render(_branch("probe_finish")[1]["data"]["value"], saved=probing("probe_stopping")))
     assert finish == {"last_probe_at": P_START}
-    cleared = json.loads(render(_branch("clear_over")[0]["data"]["value"], saved={"over_since": 1, "last_probe_at": 5}))
+    cleared = json.loads(render(_branch("clear_over")[0]["data"]["value"], saved={"over_since": 1, "last_probe_at": 5}, night={}))
     assert cleared == {"last_probe_at": 5}
 
 
