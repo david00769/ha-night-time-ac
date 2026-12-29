@@ -22,6 +22,15 @@ No automation needs to be edited. If 1.5.0 is never tagged, the 1.6.0 release ca
   sent every minute for good and the unit was never switched off. The fan is now left as it
   is and the unit switched off (issue #4).
 
+- **New, off by default:** *Carry on after a person's change until*. Until that time, a change
+  made by hand no longer ends the night for the room: a unit switched off can start again, and
+  a changed setpoint or fan speed is kept. Left empty, nothing changes.
+- **New, off by default:** *Dry mode counts as cooling*. A unit the automation started that is
+  in dry mode stays in its care.
+- **Fixed, a start in the wrong mode:** some units ignore the mode sent with a start and come
+  on in the mode they were last in. That was taken for a person's change, and the room was left
+  alone all night. Cool is now sent again, at most twice, before that conclusion.
+
 ## 1.5.0 (2026-12-24)
 
 No automation needs to be edited.

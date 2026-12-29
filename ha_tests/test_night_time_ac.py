@@ -48,9 +48,10 @@ class Unit:
 
     def __init__(self, hass: HomeAssistant, fan: str, fan_modes: list[str]) -> None:
         self.hass, self.calls, self.drop = hass, [], set()
+        self.last_mode = None          # set: comes on in this mode, whatever mode a start asked for
         hass.states.async_set(UNIT, "off", {
             "temperature": 24.0, "current_temperature": 26.0, "fan_mode": fan, "fan_modes": fan_modes,
-            "hvac_modes": ["off", "cool", "heat", "fan_only"], "hvac_action": "cooling",
+            "hvac_modes": ["off", "cool", "dry", "heat", "fan_only"], "hvac_action": "cooling",
             "min_temp": 16, "max_temp": 30, "target_temp_step": 0.5, "friendly_name": "Bedroom AC"})
         for service in ("set_hvac_mode", "set_temperature", "set_fan_mode"):
             hass.services.async_register("climate", service, self._handle)
@@ -63,6 +64,8 @@ class Unit:
         if call.service in self.drop:
             return
         mode = data.pop("hvac_mode", None)
+        if self.last_mode and mode not in (None, "off") and self.hass.states.get(UNIT).state == "off":
+            mode = self.last_mode
         self.set(mode, **data)
 
     def set(self, mode: str | None = None, **attributes) -> None:
@@ -160,6 +163,55 @@ async def test_a_persons_setpoint_is_handed_back(hass: HomeAssistant, tmp_path: 
     hass.states.async_set(ROOM, "20.0")
     await _advance(hass, 5)
     assert unit.calls == [] and hass.states.get(UNIT).state == "cool"
+
+
+CARRY_ON = {"dry_is_cooling": True, "carry_on_until": "23:00:00"}
+
+
+@pytest.mark.parametrize("last_mode", ["dry", "heat"])
+async def test_a_unit_that_comes_on_in_its_last_mode_is_set_to_cool(hass: HomeAssistant, tmp_path: Path, last_mode) -> None:
+    unit = await _setup(hass, tmp_path)
+    unit.last_mode = last_mode
+    await _advance(hass, 12)
+    assert hass.states.get(UNIT).state == "cool" and _owned(hass)
+    assert json.loads(hass.states.get(STORE).state)["settled"] is True
+
+
+async def test_a_dry_start_switched_off_by_someone_starts_again(hass: HomeAssistant, tmp_path: Path) -> None:
+    """The night of 29 December: on in dry, off two hours later, and the room warmed up again."""
+    unit = await _setup(hass, tmp_path, **CARRY_ON)
+    unit.last_mode = "dry"
+    await _advance(hass, 30)
+    assert hass.states.get(UNIT).state == "dry" and _owned(hass)
+    unit.set("off")
+    await _advance(hass, 8)
+    assert not _owned(hass) and hass.states.get(UNIT).attributes["temperature"] == 24.0
+    await _advance(hass, 22)
+    assert _owned(hass) and hass.states.get(UNIT).state == "dry"
+    hass.states.async_set(ROOM, "22.0")
+    await _advance(hass, 5)
+    assert not _owned(hass) and hass.states.get(UNIT).state == "off"
+
+
+async def test_a_persons_setpoint_and_fan_are_kept_while_carrying_on(hass: HomeAssistant, tmp_path: Path) -> None:
+    unit = await _setup(hass, tmp_path, **CARRY_ON)
+    await _advance(hass, 9)
+    unit.calls.clear()
+    unit.set(temperature=19.0, fan_mode="high")
+    await _advance(hass, 20)
+    assert unit.calls == [] and _owned(hass)
+    hass.states.async_set(ROOM, "22.0")
+    await _advance(hass, 5)
+    assert unit.calls == [("set_hvac_mode", "off"), ("set_temperature", 24.0)] and not _owned(hass)
+
+
+async def test_after_the_chosen_time_a_change_ends_the_night(hass: HomeAssistant, tmp_path: Path) -> None:
+    unit = await _setup(hass, tmp_path, dry_is_cooling=True, carry_on_until="00:01:00")
+    await _advance(hass, 9)
+    unit.set("off")
+    await _advance(hass, 40)
+    assert json.loads(hass.states.get(STORE).state) == {"released": True}
+    assert hass.states.get(UNIT).state == "off"
 
 
 async def test_a_wiped_store_still_ends_with_the_unit_off(hass: HomeAssistant, tmp_path: Path) -> None:

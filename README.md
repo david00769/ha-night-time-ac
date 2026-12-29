@@ -182,6 +182,8 @@ descriptions in the editor say the same things in fewer words.
 | Minutes every window must be closed before starting | 5 | How long every window must have been closed before the unit may start. |
 | Ignore a room reading older than (minutes) | 0 (off) | A reading the sensor has not reported again for this long counts as no reading: it cannot start the unit, and the room is probed instead if probing is on. A unit already running carries on as with a lost sensor: until the idle stop or the end of the hours. |
 | Second of each minute to check | 0 | The second of each minute at which the room is checked. |
+| Carry on after a person's change until | Empty (off) | From the start time until this time, a person's change does not end the night for the room; see "When a person takes over". Enter 00:00:00 for midnight. |
+| Dry mode counts as cooling | Off | A unit this automation started that is in dry mode stays in its care: stopped at the limit, and able to start again. The automation itself still only asks for cool. |
 | Leave alone while | Empty | Entities that must all be off before this room may start. An entity that is unavailable or unknown counts as not off. |
 | Notify action for an open window | Empty | A notify action (for example `notify.mobile_app_your_phone`) or a script that takes `title` and `message`. It is called when the room has been over the limit for the hold time and only an open window keeps the unit from starting; the message names the window. At most once a night, except that a probe forgets it, so a room whose sensor drops out may be told twice. It needs a room temperature reading: a room that is only probed is never told. |
 | Last action text | Empty | An optional text helper that receives a short note when the automation starts a unit, returns it to off, hands it back to a person, or starts a probe because the room was too hot. The end of an ordinary probe is recorded in the logbook only. |
@@ -284,7 +286,7 @@ following count as a person's change, and the automation hands the unit back.
 | What changed | How long it must last |
 | --- | --- |
 | The setpoint, or the fan speed | 90 seconds, counted from when the automation first saw the difference |
-| The mode, to anything other than cool or off | 60 seconds |
+| The mode, to anything other than cool or off (or dry, if *Dry mode counts as cooling* is on) | 60 seconds |
 | The unit being off | 3 minutes |
 
 Handing a unit back means the automation switches off the owned flag, stops managing the
@@ -293,6 +295,24 @@ off. It does not undo or touch anything the person did. While a change is being 
 the automation does nothing else, so it cannot undo the person's change by accident.
 Setpoints are compared within half of the unit's step, because units round the values
 they are given.
+
+**Carrying on until a chosen time.** With *Carry on after a person's change until* set, for
+example to midnight, a change made between the start time and that time is treated like this:
+
+- **Switched off:** wound up like an ordinary stop. The room may start again after *Minutes
+  off before starting again* if it is over the limit, so somebody who wants the unit to stay
+  off uses the room's own switch.
+- **Setpoint or fan speed:** the person's setting is kept, and the unit is still switched off
+  at the limit. Changing the limit replaces the kept setpoint.
+- **Another mode, such as heat:** the unit is left running for the person, and the automation
+  does not stop it. The room can start again once the unit is off.
+
+From that time on, a change hands the unit back until the next night, as described above.
+
+**A start that comes on in the wrong mode.** Some units ignore the mode sent with a start and
+come on in the mode they were last in, which may even be heat. If a unit has not yet been
+confirmed cooling and shows another mode for a minute, the automation sends cool again, at
+most twice. After that it takes the mode as a person's choice.
 
 If the master switch is turned off, a unit that is already running is still switched off
 and put back, but a room that was handed back stays released until the night ends or its
@@ -401,7 +421,8 @@ too short.
 **The unit was switched off and the automation now ignores the room.** A person, or
 another system, changed the unit while the automation was running it, so the automation
 handed it back. The room stays left alone until the night ends or the room's own switch
-is turned off and on. The logbook says "changed by someone".
+is turned off and on. The logbook says "changed by someone". To keep the night going until
+a certain time, set *Carry on after a person's change until*.
 
 **The unit switches on and off repeatedly, for example every half hour.** This is the idle stop working as
 designed, when the unit's own thermostat is satisfied before the room sensor reaches the

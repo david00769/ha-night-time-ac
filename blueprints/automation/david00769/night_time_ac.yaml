@@ -15,8 +15,8 @@ blueprint:
 
     It only ever takes over a unit that is off. A unit that someone else switched on
     is never touched, and if a person changes a unit that this automation started,
-    the automation hands it back and leaves it alone until the next night. It never
-    heats.
+    the automation hands it back and leaves it alone until the next night, unless you
+    choose a time until which it carries on regardless. It never asks for heat.
 
 
     Create one automation per room. Each room needs three helpers of its own: an
@@ -295,6 +295,28 @@ blueprint:
               min: 0
               max: 59
               unit_of_measurement: s
+        carry_on_until:
+          name: Carry on after a person's change until (optional)
+          description: >-
+            Between the start time and this time, a person's change does not end the
+            night for the room. A unit that someone switches off may start again after
+            the usual wait if the room is too warm, and a changed temperature or fan
+            speed is kept while the automation carries on. From this time on, a change
+            hands the unit back until the next night. Enter 00:00:00 for midnight. Leave
+            it empty, or equal to the start time, for no such period.
+          default: ""
+          selector:
+            time:
+        dry_is_cooling:
+          name: Dry mode counts as cooling
+          description: >-
+            Turn this on if a unit running in dry mode cools the room well enough. A unit
+            this automation started that is in dry mode then stays in its care: it is
+            stopped at the limit and may start again. The automation itself still only
+            asks for cool. When this is off, dry is treated like any other mode.
+          default: false
+          selector:
+            boolean:
         skip_while:
           name: Leave alone while
           description: >-
@@ -375,6 +397,9 @@ variables:
   probe_fan: !input probe_fan
   window_open_minutes: !input window_open_minutes
   window_closed_minutes: !input window_closed_minutes
+  carry_on_until: !input carry_on_until
+  dry_is_cooling: !input dry_is_cooling
+  run_modes: "{{ ['cool', 'dry'] if dry_is_cooling else ['cool'] }}"
   skip_input: !input skip_while
   skip_while: "{{ [skip_input] if skip_input is string and skip_input else (skip_input or []) }}"
   last_action: !input last_action
@@ -429,6 +454,14 @@ actions:
         {% set end = states(end_entity)[:5] %}
         {% set clock = now().strftime('%H:%M') %}
         {{ (clock >= start or clock < end) if start > end else (start <= clock and clock < end) }}
+      # True from the start time until the chosen time, while a person's change does not end the night.
+      carry_on: >-
+        {% set start = states(start_entity)[:5] %}
+        {% set until = (carry_on_until or '') | string %}
+        {% set until = until[:5] %}
+        {% set clock = now().strftime('%H:%M') %}
+        {{ in_hours and until != '' and until != start and
+           ((clock >= start or clock < until) if start > until else (start <= clock and clock < until)) }}
       decision: >-
         {%- set s = states(state_store) | from_json({}) -%}
         {%- set s = s if s is mapping else {} -%}
@@ -468,7 +501,7 @@ actions:
             {%- set phase = s.get('phase') -%}
             {%- set fan_done = s.get('fan') is none or s.get('fan') not in fan_modes or fan == s.get('fan') or
                 clock - (s.get('fan_sent') or clock) >= 180 -%}
-            {%- if mode not in ['fan_only', 'off', 'cool'] or (mode == 'cool' and not s.get('hot_at')) -%}
+            {%- if mode not in ['fan_only', 'off'] + run_modes or (mode in run_modes and not s.get('hot_at')) -%}
               {#- Only a person would put a probing unit into some other mode, so after a minute it is handed over. -#}
               {{ 'release' if held >= 60 else 'hold' }}
             {%- elif phase == 'probe' -%}
@@ -494,7 +527,7 @@ actions:
                 hold
               {%- endif -%}
             {%- elif phase == 'probe_cool' -%}
-              {%- if mode == 'cool' -%}
+              {%- if mode in run_modes -%}
                 probe_cool_ok
               {%- elif mode == 'off' -%}
                 {#- A person switched the unit off. Off is sent once more anyway, so that a delayed cool command cannot start the unit with nobody in charge of it. -#}
@@ -504,7 +537,7 @@ actions:
               {%- else -%}
                 {{ 'probe_hot' if age >= 60 else 'hold' }}
               {%- endif -%}
-            {%- elif mode == 'cool' -%}
+            {%- elif mode in run_modes -%}
               {#- This cool command was sent by the automation after a hot probe and arrived late. The unit is therefore still ours, and it is switched off. -#}
               probe_off
             {%- elif phase == 'probe_restore' -%}
@@ -519,15 +552,19 @@ actions:
               {{ 'probe_finish' if mode == 'off' else ('probe_off' if age >= 60 else 'hold') }}
             {%- endif -%}
           {%- elif s.get('expected') is none -%}
-            {#- The saved record has been lost, so there is no target to work towards. The safe course is to make sure the unit is off, sending the command again until it is. This automation never sets heat or dry, so those modes must have been chosen by a person. -#}
-            {%- if mode not in ['cool', 'fan_only', 'off'] -%}
+            {#- The saved record has been lost, so there is no target to work towards. The safe course is to make sure the unit is off, sending the command again until it is. This automation never sets heat or dry, so those modes must have been chosen by a person, unless dry counts as cooling. -#}
+            {%- if mode not in run_modes + ['fan_only', 'off'] -%}
               {{ 'release' if held >= 60 else 'hold' }}
             {%- elif mode == 'off' -%}
               finish
             {%- else -%}
               {{ 'stop' if not s.get('stopping') or age >= 120 else 'hold' }}
             {%- endif -%}
-          {%- elif mode not in ['cool', 'off'] -%}
+          {%- elif mode not in run_modes + ['off'] and not s.get('settled') and not s.get('stopping') and
+                   not wants_stop and s.get('tries') | int(0) < 2 -%}
+            {#- Some units ignore the mode sent with a start and come on in the mode they were last in, which could be heat. A running unit does take a new mode, so cool is sent again, at most twice. After that the mode is taken as a person's choice. -#}
+            {{ 'correct' if held >= 60 and age >= 60 else 'hold' }}
+          {%- elif mode not in run_modes + ['off'] -%}
             {#- This automation only ever sets cool, so any other mode that lasts for a minute is a person's choice. A different mode that appears only briefly while the unit is changing state is not. -#}
             {{ 'release' if held >= 60 else 'hold' }}
           {%- elif s.get('stopping') -%}
@@ -541,14 +578,14 @@ actions:
             {%- endif -%}
           {%- elif not s.get('settled') -%}
             {{ ('restore_fan' if fan_back else 'stop') if wants_stop else
-               ('settle' if mode == 'cool' and (setpoint - s.get('expected') | float(-1)) | abs < tol else
+               ('settle' if mode in run_modes and (setpoint - s.get('expected') | float(-1)) | abs < tol else
                 ('resend' if age >= 120 else 'hold')) }}
           {%- elif s.get('fan_sent') and fan == s.get('fan') -%}
             {#- The fan setting the automation sent has been confirmed. It is the reference value again, so from now on a different fan setting is treated as a person's change. -#}
             fan_restored
           {%- elif mode == 'off' -%}
-            {#- An off reading could be a single bad reading or a person switching the unit off. Wait three minutes and do nothing meanwhile, so that a person's off is treated as a hand-back and not as something to stop. -#}
-            {{ 'release' if held >= 180 else 'hold' }}
+            {#- An off reading could be a single bad reading or a person switching the unit off. Wait three minutes and do nothing meanwhile, so that a person's off is treated as a hand-back and not as something to stop. While carrying on, it is wound up like an ordinary stop instead, which puts the setpoint back and lets the room start again after the cooldown. -#}
+            {{ ('stop' if carry_on else 'release') if held >= 180 else 'hold' }}
           {%- elif (setpoint != -999 and (setpoint - s.get('expected') | float(-1)) | abs >= tol) or
                    (fan not in [none, '', 'unknown', 'unavailable'] and s.get('running_fan') is not none and fan != s.get('running_fan') and
                     not (s.get('fan_sent') and clock - s.get('fan_sent') < 180)) -%}
@@ -556,7 +593,7 @@ actions:
             {%- if not s.get('changed_since') -%}
               mark_change
             {%- elif clock - s.get('changed_since') >= 90 -%}
-              release
+              {{ 'keep_change' if carry_on else 'release' }}
             {%- else -%}
               hold
             {%- endif -%}
@@ -564,7 +601,8 @@ actions:
             {{ 'restore_fan' if fan_back else 'stop' }}
           {%- elif s.get('changed_since') -%}
             clear_change
-          {%- elif (s.get('expected') | float(-1) - target) | abs >= tol -%}
+          {%- elif ((s.get('kept') if s.get('kept') is not none else s.get('expected')) | float(-1) - target) | abs >= tol -%}
+            {#- `kept` is the target that applied when a person's own setpoint was kept, so only a changed limit replaces that setpoint. -#}
             retarget
           {%- else -%}
             {#- A unit that has reached its setpoint often keeps its fan running. If it stays idle for long enough, it is switched off. A unit is idle when it says so, or, for units that never report idle, when its own reading has reached its setpoint, which means its thermostat is satisfied. While the fan is running, the unit's reading follows the room. -#}
@@ -613,6 +651,10 @@ actions:
       # A probe's record does not keep it, because that record can already nearly fill the store.
       night: "{{ {'told': 1} if saved.get('told') and in_hours else {} }}"
       stamp: "{{ now().timestamp() | int }}"
+      # What the state store holds after the unit is handed back to a person: left alone until
+      # the next night or, while carrying on, only until it is off and the cooldown has passed.
+      handed_back: "{{ dict(night, stopped_at=stamp) if carry_on else {'released': true} }}"
+      handed_note: "{{ 'left alone until it is switched off' if carry_on else 'left alone until the next night' }}"
       energy: >-
         {%- set parts = [] -%}
         {%- if battery_level %}{% set parts = parts + ['battery ' ~ states(battery_level) ~ '%'] %}{% endif -%}
@@ -676,6 +718,45 @@ actions:
               entity_id: "{{ climate_entity }}"
             data:
               temperature: "{{ saved.get('expected') }}"
+      - conditions: "{{ decision == 'correct' }}"
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ state_store }}"
+            data:
+              value: "{{ dict(saved, commanded_at=stamp, tries=saved.get('tries') | int(0) + 1) | to_json }}"
+          - action: logbook.log
+            data:
+              name: Night time AC
+              entity_id: "{{ climate_entity }}"
+              message: "{{ room_name }} came on in {{ states(climate_entity) }}: asking for cool again."
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: "{{ climate_entity }}"
+            data:
+              hvac_mode: cool
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ climate_entity }}"
+            data:
+              temperature: "{{ saved.get('expected') }}"
+      - conditions: "{{ decision == 'keep_change' }}"
+        sequence:
+          # The person's setpoint and fan speed become the reference values. The notes that no
+          # longer apply are dropped, which also keeps the record within the state store.
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ state_store }}"
+            data:
+              value: >-
+                {{ dict(saved.items() | rejectattr(0, 'in', ['changed_since', 'idle_since', 'fan', 'fan_sent', 'tries']) | list,
+                        expected=state_attr(climate_entity, 'temperature') | float(saved.get('expected')),
+                        running_fan=state_attr(climate_entity, 'fan_mode'), kept=target) | to_json }}
+          - action: logbook.log
+            data:
+              name: Night time AC
+              entity_id: "{{ climate_entity }}"
+              message: "{{ room_name }} setting changed by someone: kept, and still switched off at the limit."
       - conditions: "{{ decision == 'settle' }}"
         sequence:
           # The fan reference value is read now, once the unit is running, because a unit
@@ -691,7 +772,9 @@ actions:
             target:
               entity_id: "{{ state_store }}"
             data:
-              value: "{{ dict(saved, expected=target, commanded_at=stamp, settled=false) | to_json }}"
+              value: >-
+                {{ dict(saved, expected=target, commanded_at=stamp, settled=false,
+                        **({'kept': target} if saved.get('kept') is not none else {})) | to_json }}
           - action: climate.set_temperature
             target:
               entity_id: "{{ climate_entity }}"
@@ -753,19 +836,19 @@ actions:
             target:
               entity_id: "{{ state_store }}"
             data:
-              value: '{"released": true}'
+              value: "{{ handed_back | to_json }}"
           - action: logbook.log
             data:
               name: Night time AC
               entity_id: "{{ climate_entity }}"
-              message: "{{ room_name }} changed by someone ({{ states(climate_entity) }}); left alone until the next night."
+              message: "{{ room_name }} changed by someone ({{ states(climate_entity) }}); {{ handed_note }}."
           - if: "{{ last_action != '' }}"
             then:
               - action: input_text.set_value
                 target:
                   entity_id: "{{ last_action }}"
                 data:
-                  value: "{{ room_name }} changed by someone: left alone until the next night."
+                  value: "{{ room_name }} changed by someone: {{ handed_note }}."
       - conditions: "{{ decision == 'clear_release' }}"
         sequence:
           - action: input_text.set_value
@@ -972,7 +1055,7 @@ actions:
               entity_id: "{{ state_store }}"
             data:
               value: >-
-                {{ (dict({'released': true}, last_probe_at=saved.get('last_probe_at')) if saved.get('release_after')
+                {{ (dict(handed_back, last_probe_at=saved.get('last_probe_at')) if saved.get('release_after')
                     else {'last_probe_at': saved.get('last_probe_at')}) | to_json }}
           - action: logbook.log
             data:
@@ -997,12 +1080,12 @@ actions:
             target:
               entity_id: "{{ state_store }}"
             data:
-              value: "{{ {'released': true, 'last_probe_at': saved.get('last_probe_at')} | to_json }}"
+              value: "{{ dict(handed_back, last_probe_at=saved.get('last_probe_at')) | to_json }}"
           - action: logbook.log
             data:
               name: Night time AC
               entity_id: "{{ climate_entity }}"
-              message: "{{ room_name }} switched off during a probe: left alone until the next night."
+              message: "{{ room_name }} switched off during a probe: {{ 'it may be probed again' if carry_on else 'left alone until the next night' }}."
       - conditions: "{{ decision == 'restore_fan' }}"
         sequence:
           # The reference fan speed is deliberately not rewritten here. Until the command is

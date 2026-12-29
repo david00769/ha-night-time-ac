@@ -119,7 +119,7 @@ def render(template, values=None, attrs=None, changed=None, now=NOW, **variables
 def decide(mode="off", room="23.0", setpoint=24.0, fan="auto", limit=22.0, master_on=True, in_hours=True,
            selected="on", owned="off", state=None, window="off", window_held=3600, unit_held=3600,
            unit_updated=None, room_changed=3600, room_reported=None, missing_window=False, other="off", room_vars=None, action="cooling", unit_reading=None, step=None, modes=("off", "cool", "heat", "fan_only"),
-           fan_modes=("auto", "low", "medium", "high")):
+           fan_modes=("auto", "low", "medium", "high"), run_modes=("cool",), carry_on=False):
     room_vars = {**ROOM, **(room_vars or {})}
     values = {UNIT: mode, room_vars["room_switch"]: selected, room_vars["owned_flag"]: owned,
               room_vars["state_store"]: json.dumps(state or {}), OTHER: other}
@@ -144,7 +144,7 @@ def decide(mode="off", room="23.0", setpoint=24.0, fan="auto", limit=22.0, maste
     step = float(render(STEP["step"], values, attrs, changed, limit_entity="input_number.limit", **room_vars))
     target = float(render(STEP["target"], values, attrs, changed, limit=limit, step=step, **room_vars))
     return render(DECISION, values, attrs, changed, limit=limit, step=step, target=target, master_on=master_on,
-                  in_hours=in_hours, **room_vars)
+                  in_hours=in_hours, run_modes=list(run_modes), carry_on=carry_on, **room_vars)
 
 
 OVER = {"over_since": CLOCK - 301}
@@ -376,8 +376,61 @@ def test_a_persons_recent_change_is_never_undone_while_it_is_being_judged(gate):
     assert decide(**{**RUN, "mode": "heat", "unit_held": 60}, **gate) == "release"
 
 
-def test_a_person_changing_mode_during_a_start_or_a_stop_is_not_overridden():
-    assert decide(mode="heat", owned="on", room="25.0", state=dict(RUNNING, settled=False, commanded_at=CLOCK - 121)) == "release"
+@pytest.mark.parametrize("mode", ["dry", "heat", "fan_only", "heat_cool"])
+def test_a_start_that_comes_on_in_the_wrong_mode_is_corrected_twice_then_handed_back(mode):
+    # Some units ignore the mode sent with a start and come on in the mode they were last in.
+    fresh = dict(RUNNING, settled=False, commanded_at=CLOCK - 60)
+    common = {"mode": mode, "owned": "on", "room": "25.0"}
+    assert decide(unit_held=59, state=fresh, **common) == "hold"
+    assert decide(unit_held=60, state=fresh, **common) == "correct"
+    assert decide(unit_held=90, state=dict(fresh, tries=1, commanded_at=CLOCK - 30), **common) == "hold"
+    assert decide(unit_held=120, state=dict(fresh, tries=1), **common) == "correct"
+    assert decide(unit_held=180, state=dict(fresh, tries=2), **common) == "release"
+    # Never once cooling was confirmed, and never when there is no longer a reason to cool.
+    assert decide(unit_held=60, state=dict(fresh, settled=True), **common) == "release"
+    assert decide(unit_held=60, state=fresh, **{**common, "room": "21.0"}) == "release"
+
+
+def test_dry_counts_as_cooling_only_when_chosen():
+    both = {"run_modes": ("cool", "dry")}
+    fresh = dict(RUNNING, settled=False, commanded_at=CLOCK - 30)
+    assert decide(mode="dry", owned="on", room="25.0", setpoint=22.0, state=fresh, **both) == "settle"
+    assert decide(room="25.0", **{**RUN, "mode": "dry"}, **both) == "hold"
+    assert decide(room="22.0", **{**RUN, "mode": "dry"}, **both) == "stop"
+    assert decide(mode="dry", owned="on", room="25.0", state={}, **both) == "stop"
+    assert decide(room="25.0", **{**RUN, "mode": "heat"}, **both) == "release"
+    # A unit that someone else switched on is still never touched.
+    assert decide(mode="dry", room="26.0", state=OVER, **both) == "clear_over"
+
+
+def test_while_carrying_on_a_change_does_not_end_the_night():
+    on = {"room": "25.0", "carry_on": True}
+    assert decide(**{**RUN, "mode": "off", "unit_held": 179}, **on) == "hold"
+    assert decide(**{**RUN, "mode": "off", "unit_held": 180}, **on) == "stop"
+    changed = dict(RUNNING, changed_since=CLOCK - 90)
+    assert decide(**{**RUN, "setpoint": 19.0, "state": changed}, **on) == "keep_change"
+    assert decide(**{**RUN, "fan": "high", "state": changed}, **on) == "keep_change"
+    # The kept setting is not overwritten by our own target, until the limit itself is changed.
+    kept = dict(RUNNING, expected=19.0, kept=22.0)
+    assert decide(**{**RUN, "setpoint": 19.0, "state": kept}, **on) == "hold"
+    assert decide(limit=23.0, **{**RUN, "setpoint": 19.0, "state": kept}, **on) == "retarget"
+    assert decide(**{**RUN, "setpoint": 19.0, "state": kept}, **{**on, "room": "22.0"}) == "stop"
+    # Another mode is left to the person, and the room can start again once the unit is off.
+    assert decide(**{**RUN, "mode": "heat", "unit_held": 60}, **on) == "release"
+
+
+@pytest.mark.parametrize("until, clock, expected", [
+    ("00:00:00", (21, 0), True), ("00:00:00", (23, 59), True), ("00:00:00", (0, 0), False), ("00:00:00", (3, 0), False),
+    ("02:00:00", (1, 59), True), ("02:00:00", (2, 0), False), ("23:00:00", (22, 59), True), ("23:00:00", (23, 0), False),
+    ("21:00:00", (22, 0), False), ("", (22, 0), False),
+])
+def test_carrying_on_lasts_from_the_start_until_the_chosen_time(until, clock, expected):
+    now = NOW.replace(hour=clock[0], minute=clock[1])
+    assert render(STEP["carry_on"], {"input_datetime.start": "21:00:00"}, now=now, in_hours=True, carry_on_until=until,
+                  start_entity="input_datetime.start") == str(expected)
+
+
+def test_a_person_changing_mode_during_a_stop_is_not_overridden():
     assert decide(mode="heat", owned="on", setpoint=22.0, state=dict(RUNNING, stopping=True, commanded_at=CLOCK - 121)) == "release"
 
 
@@ -447,7 +500,7 @@ def _walk(node):
 
 
 DECISIONS = ("start", "resend", "settle", "retarget", "stop", "restore_setpoint", "finish", "release",
-             "clear_release", "mark_over", "clear_over", "mark_idle", "clear_idle", "mark_change", "clear_change",
+             "correct", "keep_change", "clear_release", "mark_over", "clear_over", "mark_idle", "clear_idle", "mark_change", "clear_change",
              "probe", "probe_running", "probe_resend", "probe_hot", "probe_cool_ok", "probe_restore", "probe_off",
              "probe_finish", "probe_released", "probe_off_released", "restore_fan", "fan_restored")
 
@@ -485,7 +538,10 @@ def test_the_setpoint_goes_back_only_after_off():
 def test_a_release_hands_the_unit_back_and_remembers_it_for_the_night():
     release = _branch("release")
     assert release[0] == {"action": "input_boolean.turn_off", "target": {"entity_id": "{{ owned_flag }}"}}
-    assert json.loads(release[1]["data"]["value"]) == {"released": True}
+    assert json.loads(render(release[1]["data"]["value"], handed_back={"released": True})) == {"released": True}
+    template = STEP["handed_back"]
+    assert eval(render(template, carry_on=False, night={}, stamp=5)) == {"released": True}
+    assert eval(render(template, carry_on=True, night={"told": 1}, stamp=5)) == {"told": 1, "stopped_at": 5}
 
 
 def test_the_log_names_battery_and_grid_only_when_given():
@@ -719,7 +775,7 @@ def test_once_the_fan_is_back_a_persons_fan_change_counts_again():
 def test_a_person_switching_a_probe_off_silences_the_room_for_the_night():
     state = probing("probe", on_at=CLOCK - 60, at=CLOCK - 90, started=CLOCK - 90, fan="high")
     assert decide(mode="off", unit_held=120, state=state, **ON) == "probe_released"
-    released = json.loads(render(_branch("probe_released")[1]["data"]["value"], saved=state))
+    released = json.loads(render(_branch("probe_released")[1]["data"]["value"], handed_back={"released": True}, saved=state))
     assert released == {"released": True, "last_probe_at": CLOCK - 90}
     assert decide(room_vars=PROBE, state=released) == "hold"
 
@@ -751,5 +807,5 @@ def test_a_person_switching_off_the_cooling_part_of_a_probe_silences_the_room_to
     assert decide(mode="off", unit_held=120, state=hot, **ON) == "probe_off_released"
     stopping = json.loads(render(_branch("probe_off_released")[0]["data"]["value"], saved=hot, stamp=CLOCK))
     assert stopping["phase"] == "probe_stopping" and stopping["release_after"] is True
-    done = json.loads(render(_branch("probe_finish")[1]["data"]["value"], saved=dict(stopping)))
+    done = json.loads(render(_branch("probe_finish")[1]["data"]["value"], handed_back={"released": True}, saved=dict(stopping)))
     assert done == {"released": True, "last_probe_at": P_START}
